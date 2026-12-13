@@ -1,6 +1,9 @@
-export type Mode = 'elevate' | 'simplify' | 'vocabulary' | 'articulate' | 'recall';
+export type Language = 'en' | 'sv';
+export type WritingMode = 'elevate' | 'simplify' | 'articulate';
+export type Mode = WritingMode | 'vocabulary' | 'recall' | 'quiz' | 'fill' | 'reverse';
+export type Rewrite = { tone: string; text: string; use: string };
 export type Word = {id:string; term:string; kind:string; definition:string; example:string; plain:string};
-export type Exercise = {id:string; prompt:string; answer:string; note:string; word?:string};
+export type Exercise = {id:string; prompt:string; answer:string; note:string; word?:string; rewrites?: Rewrite[]};
 export const words: Word[] = [
  {id:'substantiate',term:'Substantiate',kind:'verb',definition:'To support a claim with evidence.',example:'Can you substantiate your allegations?',plain:'Back up; provide evidence for'},
  {id:'exacerbate',term:'Exacerbate',kind:'verb',definition:'To make an existing problem worse.',example:'Delaying the decision may exacerbate the issue.',plain:'Make worse'},
@@ -17,15 +20,29 @@ export const words: Word[] = [
  {id:'relinquish',term:'Relinquish',kind:'verb',definition:'To voluntarily give up possession, responsibility or control.',example:'He agreed to relinquish control of the project.',plain:'Give up'},
  {id:'superfluous',term:'Superfluous',kind:'adjective',definition:'More than is necessary or useful.',example:'The additional explanation is superfluous.',plain:'Unnecessary'},
  {id:'inconsequential',term:'Inconsequential',kind:'adjective',definition:'Of little or no importance.',example:'The difference is largely inconsequential.',plain:'Unimportant'},
+ {id:'nuance',term:'Nuance',kind:'noun',definition:'A subtle difference in meaning, tone, or expression.',example:'The translation missed an important nuance in her reply.',plain:'Subtle difference'},
+ {id:'discrepancy',term:'Discrepancy',kind:'noun',definition:'A difference between things that are expected to agree.',example:'We found a discrepancy between the two invoices.',plain:'Mismatch'},
+ {id:'inadvertent',term:'Inadvertent',kind:'adjective',definition:'Happening without intent or by mistake.',example:'An inadvertent omission caused a delay.',plain:'Accidental'},
+ {id:'scrupulous',term:'Scrupulous',kind:'adjective',definition:'Very careful to do things correctly and honestly.',example:'The researchers were scrupulous about recording their results.',plain:'Very careful and principled'},
+ {id:'reconcile',term:'Reconcile',kind:'verb',definition:'To make two apparently conflicting things agree or work together.',example:'She tried to reconcile the two versions of what happened.',plain:'Bring into agreement'},
 ];
+
+export const quizLevels = [
+ {name:'Level 1', wordIds:['unfounded','predicament','assertion','commence','attain','concede','ambiguous','facilitate','nuance','discrepancy']},
+ {name:'Level 2', wordIds:['substantiate','exacerbate','discretion','circumvent','relinquish','superfluous','inconsequential','inadvertent','scrupulous','reconcile']},
+];
+
 export const modes: {id:Mode;name:string;description:string;instruction:string;icon:string;tag:string}[] = [
  {id:'elevate',name:'Elevate',description:'Turn everyday English into sophisticated expressions.',instruction:'Rewrite the sentence in more sophisticated English while preserving its meaning.',icon:'↗',tag:'Expression'},
  {id:'simplify',name:'Simplify',description:'Decode formal language into natural, everyday English.',instruction:'Express the same idea in ordinary, everyday English.',icon:'↘',tag:'Comprehension'},
  {id:'vocabulary',name:'Vocabulary',description:'Discover precise words and learn to use them in context.',instruction:'Explain the word in your own words, or use it in a sentence.',icon:'Aa',tag:'Word knowledge'},
  {id:'articulate',name:'Articulate',description:'Sound clear, confident and precise without overcomplicating things.',instruction:'Rewrite the sentence to make it clearer, more precise or more diplomatic.',icon:'✎',tag:'Communication'},
  {id:'recall',name:'Recall',description:'Revisit saved words and turn passive knowledge into active vocabulary.',instruction:'Recall the meaning of this saved word before revealing the answer.',icon:'⟳',tag:'Memory'},
+ {id:'quiz',name:'Word Quiz',description:'Choose the correct meaning of an advanced word.',instruction:'What does this word mean?',icon:'≡',tag:'Word knowledge'},
+ {id:'fill',name:'Fill in the Blank',description:'Choose the word that best fits the sentence.',instruction:'Which word belongs in the blank?',icon:'…',tag:'Context'},
+ {id:'reverse',name:'Reverse Quiz',description:'Recall the word from its definition.',instruction:'Which word matches this definition?',icon:'↶',tag:'Active recall'},
 ];
-export const exercises: Record<'elevate'|'simplify'|'articulate',Exercise[]> = {
+export const exercises: Record<WritingMode, Exercise[]> = {
  elevate:[
  {id:'e1',prompt:'You have no proof.',answer:'You have failed to substantiate your claims.',note:'Substantiate is a precise alternative to backing up a claim with evidence.',word:'substantiate'},
  {id:'e2',prompt:"You're making things worse.",answer:'Your actions are merely exacerbating the situation.',note:'Exacerbate refers to worsening a problem that already exists.',word:'exacerbate'},
