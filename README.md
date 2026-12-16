@@ -2,51 +2,43 @@
 
 **Elevate your vocabulary.**
 
-Lexify is a web app for building your vocabulary and finding the right words for what you want to say. Practice in English or Swedish, work through a daily challenge, and save words you want to remember.
+Build your vocabulary and get better at saying what you mean. Lexify offers short English and Swedish exercises for rewriting sentences, learning words in context, and remembering them over time. [Try Lexify](https://trylexify.pages.dev/).
 
-## Practice modes
+## What you can practice
 
-| Mode | What you practice | Languages |
+| Mode | What you do | Languages |
 | --- | --- | --- |
-| **Elevate** | Express the same idea with more precise language and compare three tones. | English |
-| **Simplify** | Rewrite formal or complicated sentences in plain language. | English, Swedish |
-| **Vocabulary** | Learn useful words in context and save them for later. | English, Swedish |
-| **Articulate** | Rewrite a sentence for clarity and compare natural, professional, and diplomatic versions. | English |
-| **Recall** | Review saved words over time with spaced repetition. | English, Swedish |
-| **Word Quiz** | Choose the correct meaning from four options. Each level contains 10 words and records a best score. | English, Swedish |
+| **Elevate** | Rewrite a sentence with more precise or expressive wording. | English |
+| **Simplify** | Rewrite formal or complicated language in plain words. | English, Swedish |
+| **Articulate** | Compare natural, professional, and diplomatic ways to express the same idea. | English |
+| **Vocabulary** | Learn a word in context and save it to your vocabulary. | English, Swedish |
+| **Word Quiz** | Choose the right meaning across 10-word levels and try to beat your best score. | English, Swedish |
 | **Fill in the Blank** | Pick the word that best fits a sentence. | English, Swedish |
 | **Reverse Quiz** | Recall the word from its definition, with an optional first-letter hint. | English, Swedish |
+| **Recall** | Review saved words using spaced repetition. | English, Swedish |
 
-Regular practice starts with exercises you haven’t completed, then brings older exercises back. The **Daily Challenge** gives everyone practicing the same language the same five exercises for that date. After a Word Quiz, you can retry the words you missed or schedule them for Recall.
+The **Daily Challenge** gives you five exercises each day. After a quiz, you can retry the words you missed or add them to Recall.
 
-You can practice as a guest with progress saved on this device. Sign in with an emailed code to sync progress, quiz scores, vocabulary, and streaks across devices. English and Swedish progress stay separate. When you sign in on a device with guest progress, Lexify offers to import it.
+## Your progress
+
+Start as a guest to save progress in your browser. Sign in with an emailed code to sync your vocabulary, quiz scores, streaks, and challenges across devices. You can import guest progress when you sign in. English and Swedish each have their own progress.
 
 ## Run locally
 
-You’ll need Node.js 22 or newer and npm.
+Use Node.js 22 or newer and npm.
 
 ```bash
 npm ci
 npm run dev
 ```
 
-Open the local URL printed by Vite. Run `npm run build` to type-check the project and create a production build. Use `npm test` to check the progress merge and import rules.
+Open the URL Vite prints. Use `npm test` to check progress syncing and `npm run build` to create the production site in `dist`.
 
-### Optional accounts and sync
+### Set up sign-in for your own deployment
 
-1. Create a Supabase project for Lexify. In the SQL Editor for that project, run [the account progress migration](supabase/migrations/202612130001_account_progress.sql).
-2. Enable the Email provider. In both the **Confirm sign up** and **Magic link or OTP** templates, display the one-time code with `{{ .Token }}`. Configure custom SMTP if Supabase requires it to edit templates or if you need to send sign-in emails outside the project team.
-3. Copy `.env.example` to `.env.local` and set `VITE_SUPABASE_URL` to the project URL and `VITE_SUPABASE_PUBLISHABLE_KEY` to its `sb_publishable_` key. Restart Vite. For Cloudflare Pages, set the same values as build environment variables and redeploy.
-4. Sign in with **Sign in**, save a word, and sign in with the same email in another browser. The saved word should appear in **My vocabulary** and **Recall**. Run [the isolation test](supabase/tests/progress_isolation.sql) in a development database to check cross-account access and idempotent writes.
+1. Run the [account progress migration](supabase/migrations/202612130001_account_progress.sql) in your Supabase project's SQL Editor. The database enforces access to each user's progress.
+2. Enable the Email provider and put `{{ .Token }}` in both the **Confirm sign up** and **Magic link or OTP** templates. Configure custom SMTP if your project needs it to edit templates or send to users outside the project team.
+3. Copy `.env.example` to `.env.local` and fill in `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`. Restart Vite after saving.
+4. On Cloudflare Pages, use `npm run build` as the build command, `dist` as the output directory, and the same two environment variables for the production build.
 
-Only the publishable Supabase key belongs in `VITE_` variables. The database enforces ownership of progress rows. Events queued during a connection interruption sync when Lexify reconnects. Activity from accounts and guest mode stays separate on the browser unless you choose **Import progress**.
-
-### Optional AI feedback
-
-In a rewrite exercise, **Get AI feedback** checks whether your answer keeps the original meaning and suggests one improvement. You can then revise your answer and ask for feedback again.
-
-To enable the feature locally, set `OPENAI_API_KEY` in `.env.local` and restart Vite. You can optionally set `OPENAI_MODEL` to override the default `gpt-5.4-mini`. The app sends rewrites to OpenAI only when you request feedback. Keep the key server-side and avoid the `VITE_` prefix.
-
-For a Cloudflare Pages deployment, set `OPENAI_API_KEY` as a runtime secret and deploy the repository with `npm run build` and `dist` as the build output. The Pages Function serves `/api/rewrite-feedback`. Apply a rate limit to that route before enabling feedback on a public deployment. The other practice features work on a static host without an API key.
-
-Built with React, TypeScript, Vite, and Tailwind CSS.
+Built with React, TypeScript, Vite, Tailwind CSS, and Supabase.
