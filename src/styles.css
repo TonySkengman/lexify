@@ -78,3 +78,16 @@ html[data-theme='dark'] .quiz-choice[data-result='incorrect'] {
   .topbar-controls { gap: 7px; }
   .topbar .crumb { display: none; }
 }
+
+.account-card h2 { font-size: 19px; font-weight: 700; }
+.account-card p { margin-top: 6px; color: var(--muted); font-size: 14px; }
+.account-email { overflow-wrap: anywhere; }
+.account-form { max-width: 430px; margin-top: 20px; }
+.account-form input { width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); }
+.account-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.account-card .account-actions { margin-top: 14px; }
+.account-card .account-message { margin-top: 15px; }
+.account-button { white-space: nowrap; }
+@media (max-width: 405px) {
+  .topbar-controls .streak { display: none; }
+}

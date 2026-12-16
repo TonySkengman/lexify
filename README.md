@@ -19,7 +19,7 @@ Lexify is a web app for building your vocabulary and finding the right words for
 
 Regular practice starts with exercises you haven’t completed, then brings older exercises back. The **Daily Challenge** gives everyone practicing the same language the same five exercises for that date. After a Word Quiz, you can retry the words you missed or schedule them for Recall.
 
-Lexify saves progress, best scores, vocabulary, and streaks in your browser separately for each language. You can start practicing without an account.
+You can practice as a guest with progress saved on this device. Sign in with an emailed code to sync progress, quiz scores, vocabulary, and streaks across devices. English and Swedish progress stay separate. When you sign in on a device with guest progress, Lexify offers to import it.
 
 ## Run locally
 
@@ -30,7 +30,16 @@ npm ci
 npm run dev
 ```
 
-Open the local URL printed by Vite. Run `npm run build` to type-check the project and create a production build.
+Open the local URL printed by Vite. Run `npm run build` to type-check the project and create a production build. Use `npm test` to check the progress merge and import rules.
+
+### Optional accounts and sync
+
+1. Create a Supabase project for Lexify. In the SQL Editor for that project, run [the account progress migration](supabase/migrations/202612130001_account_progress.sql).
+2. Enable the Email provider. In both the **Confirm sign up** and **Magic link or OTP** templates, display the one-time code with `{{ .Token }}`. Configure custom SMTP if Supabase requires it to edit templates or if you need to send sign-in emails outside the project team.
+3. Copy `.env.example` to `.env.local` and set `VITE_SUPABASE_URL` to the project URL and `VITE_SUPABASE_PUBLISHABLE_KEY` to its `sb_publishable_` key. Restart Vite. For Cloudflare Pages, set the same values as build environment variables and redeploy.
+4. Sign in with **Sign in**, save a word, and sign in with the same email in another browser. The saved word should appear in **My vocabulary** and **Recall**. Run [the isolation test](supabase/tests/progress_isolation.sql) in a development database to check cross-account access and idempotent writes.
+
+Only the publishable Supabase key belongs in `VITE_` variables. The database enforces ownership of progress rows. Events queued during a connection interruption sync when Lexify reconnects. Activity from accounts and guest mode stays separate on the browser unless you choose **Import progress**.
 
 ### Optional AI feedback
 

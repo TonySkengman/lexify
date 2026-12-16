@@ -12,9 +12,9 @@ export type LanguageProgress = {
 };
 export type Progress = Record<Language, LanguageProgress>;
 
-const emptyProgress: LanguageProgress = {
-  completed: 0, days: [], saved: {}, byMode: {}, seen: {}, bestQuiz: {}, challenges: {},
-};
+function emptyLanguageProgress(): LanguageProgress {
+  return { completed: 0, days: [], saved: {}, byMode: {}, seen: {}, bestQuiz: {}, challenges: {} };
+}
 const storageKey = 'lexify-progress-v2';
 
 export function dateKey(date = new Date()) {
@@ -34,17 +34,17 @@ export function loadProgress(): Progress {
     const stored = localStorage.getItem(storageKey);
     if (stored) {
       const parsed = JSON.parse(stored);
-      return { en: { ...emptyProgress, ...parsed?.en }, sv: { ...emptyProgress, ...parsed?.sv } };
+      return { en: { ...emptyLanguageProgress(), ...parsed?.en }, sv: { ...emptyLanguageProgress(), ...parsed?.sv } };
     }
     const legacy = JSON.parse(localStorage.getItem('lexify-progress-v1') ?? 'null');
-    return { en: { ...emptyProgress, ...legacy }, sv: { ...emptyProgress } };
+    return { en: { ...emptyLanguageProgress(), ...legacy }, sv: emptyLanguageProgress() };
   } catch {
-    return { en: { ...emptyProgress }, sv: { ...emptyProgress } };
+    return emptyProgress();
   }
 }
 
-export function saveProgress(progress: Progress) {
-  try { localStorage.setItem(storageKey, JSON.stringify(progress)); } catch { /* Storage is optional. */ }
+export function emptyProgress(): Progress {
+  return { en: emptyLanguageProgress(), sv: emptyLanguageProgress() };
 }
 
 export function recordAttempt(progress: LanguageProgress, mode: Mode, id: string, today: string) {

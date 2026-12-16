@@ -1,13 +1,18 @@
 import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import type { User } from '@supabase/supabase-js';
+import { Account } from './Account';
 import { modes, type Language, type Mode } from './content';
 import { ExerciseCard } from './ExerciseCard';
 import { levelsByLanguage, wordBanks } from './practice-content';
 import { dailyGoal, dailyItems, practiceItems, quizItems, type PracticeItem, type QuizLevel } from './practice';
-import { addDays, dateKey, loadProgress, recordAttempt, saveProgress, streak, type LanguageProgress } from './progress';
+import { addDays, dateKey, streak } from './progress';
+import { newEvent } from './progress-events';
+import { supabase } from './supabase';
+import { useWorkspaceProgress } from './useWorkspaceProgress';
 import './styles.css';
 
-type View = 'home' | 'collection' | 'daily' | Mode;
+type View = 'home' | 'collection' | 'daily' | 'account' | Mode;
 type Session = { items: PracticeItem[]; index: number } & (
   | { kind: 'practice'; mode: Mode }
   | { kind: 'quiz'; level: QuizLevel; missed: string[]; retry: boolean }
@@ -32,14 +37,26 @@ function remember(key: string, value: string) {
 }
 
 function App() {
-  const [allProgress, setAllProgress] = useState(loadProgress);
+  const [identity, setIdentity] = useState<{ ready: boolean; user: User | null }>({ ready: !supabase, user: null });
+  useEffect(() => {
+    if (!supabase) return;
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      setIdentity({ ready: true, user: session?.user ?? null });
+    });
+    return () => subscription.unsubscribe();
+  }, []);
+  if (!identity.ready) return <main className="content"><p role="status">Opening Lexify…</p></main>;
+  return <Workspace key={identity.user?.id ?? 'guest'} user={identity.user} />;
+}
+
+function Workspace({ user }: { user: User | null }) {
+  const { progress: allProgress, dispatch, status, sync, offerImport, finishImport } = useWorkspaceProgress(user?.id);
   const [language, setLanguage] = useState<Language>(() => preference('lexify-language') === 'sv' ? 'sv' : 'en');
   const [dark, setDark] = useState(() => preference('lexify-theme') === 'dark');
   const [view, setView] = useState<View>('home');
   const [session, setSession] = useState<Session | null>(null);
   const [today, setToday] = useState(dateKey);
   const [search, setSearch] = useState('');
-  useEffect(() => saveProgress(allProgress), [allProgress]);
   useEffect(() => { window.scrollTo(0, 0); }, [view]);
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
@@ -62,20 +79,16 @@ function App() {
   const due = saved.filter(word => progress.saved[word.id].due <= today);
   const todayCount = progress.byMode[`day:${today}`] ?? 0;
   const dailyCompleted = Math.min(dailyGoal, progress.challenges[today] ?? 0);
-  const pageTitle = view === 'home' ? 'Overview' : view === 'collection' ? 'My vocabulary' : view === 'daily' ? 'Daily Challenge' : activeMode?.name;
+  const pageTitle = view === 'home' ? 'Overview' : view === 'collection' ? 'My vocabulary' : view === 'daily' ? 'Daily Challenge' : view === 'account' ? 'Account' : activeMode?.name;
   const item = session?.items[session.index];
   const done = Boolean(session?.items.length && session.index >= session.items.length);
   const missedWords = session?.kind === 'quiz' ? words.filter(word => session.missed.includes(word.id)) : [];
   const missedDue = missedWords.every(word => progress.saved[word.id]?.due <= today);
 
-  function updateProgress(update: (value: LanguageProgress) => LanguageProgress) {
-    setAllProgress(current => ({ ...current, [language]: update(current[language]) }));
-  }
-
   function navigate(next: View) {
     setView(next);
     setSearch('');
-    setSession(next === 'home' || next === 'collection' || next === 'quiz' || next === 'daily' ? null : {
+    setSession(next === 'home' || next === 'collection' || next === 'quiz' || next === 'daily' || next === 'account' ? null : {
       kind: 'practice', mode: next, items: practiceItems(next, language, progress, dateKey()), index: 0,
     });
   }
@@ -100,23 +113,11 @@ function App() {
   }
 
   function toggleWord(id: string) {
-    updateProgress(current => {
-      const next = { ...current.saved };
-      if (next[id]) delete next[id];
-      else next[id] = { due: dateKey(), interval: 0 };
-      return { ...current, saved: next };
-    });
+    dispatch(newEvent(language, { type: 'word', word: id, review: progress.saved[id] ? null : { due: dateKey(), interval: 0 } }));
   }
 
   function scheduleMissed() {
-    updateProgress(current => {
-      const next = { ...current.saved };
-      const date = dateKey();
-      for (const word of missedWords) {
-        if (!next[word.id] || next[word.id].due > date) next[word.id] = { due: date, interval: 0 };
-      }
-      return { ...current, saved: next };
-    });
+    dispatch(newEvent(language, { type: 'schedule', words: missedWords.map(word => word.id), today: dateKey() }));
   }
 
   function advance(correct: boolean) {
@@ -125,20 +126,18 @@ function App() {
     const next = { ...session, index: session.index + 1 };
     if (next.kind === 'quiz' && !correct && item.word) next.missed = [...next.missed, item.word];
 
-    updateProgress(current => {
-      if (next.kind === 'daily' && (current.challenges[next.date] ?? 0) >= next.index) return current;
-      const updated = recordAttempt(current, item.mode, item.id, date);
-      if (item.mode === 'recall' && item.word && current.saved[item.word]) {
-        const interval = correct ? Math.min(60, Math.max(1, current.saved[item.word].interval * 2)) : 0;
-        updated.saved = { ...current.saved, [item.word]: { interval, due: addDays(interval) } };
-      }
-      if (next.kind === 'daily') updated.challenges = { ...current.challenges, [next.date]: next.index };
-      if (next.kind === 'quiz' && !next.retry && next.index === next.items.length) {
-        const score = next.items.length - next.missed.length;
-        updated.bestQuiz = { ...current.bestQuiz, [next.level.name]: Math.max(score, current.bestQuiz[next.level.name] ?? 0) };
-      }
-      return updated;
-    });
+    const previous = item.word ? progress.saved[item.word] : undefined;
+    const interval = correct ? Math.min(60, Math.max(1, (previous?.interval ?? 0) * 2)) : 0;
+    const challenge = next.kind === 'daily' ? { date: next.date, question: next.index } : undefined;
+    const eventId = challenge ? `daily:${language}:${challenge.date}:${challenge.question}` : undefined;
+    if (!challenge || (progress.challenges[challenge.date] ?? 0) < challenge.question) {
+      dispatch(newEvent(language, {
+        type: 'attempt', mode: item.mode, exercise: item.id, date, challenge,
+        review: item.mode === 'recall' && item.word && previous ? { word: item.word, previous, next: { interval, due: addDays(interval) } } : undefined,
+        quiz: next.kind === 'quiz' && !next.retry && next.index === next.items.length
+          ? { level: next.level.name, score: next.items.length - next.missed.length } : undefined,
+      }, eventId));
+    }
     setToday(date);
     setSession(next);
   }
@@ -161,7 +160,10 @@ function App() {
       </nav>
       <div className="sidebar-bottom">
         <button className="theme-toggle" onClick={() => setDark(!dark)}>{dark ? '☀ Light mode' : '☾ Dark mode'}</button>
-        <div className="guest"><span className="avatar">G</span><div><b>Guest workspace</b><small>Progress saved on this device</small></div></div>
+        <div className="guest"><span className="avatar" aria-hidden="true">{user?.email?.[0]?.toUpperCase() ?? 'G'}</span><div>
+          <b>{user ? 'Account workspace' : 'Guest workspace'}</b>
+          <small>{user ? (status === 'synced' ? 'Progress synced' : status === 'syncing' ? 'Syncing progress' : 'Changes queued on this device') : 'Progress saved on this device'}</small>
+        </div></div>
       </div>
     </aside>
     <main>
@@ -172,9 +174,21 @@ function App() {
           <select className="language-select" aria-label="Practice language" value={language} onChange={event => changeLanguage(event.target.value as Language)}>
             <option value="en">English</option><option value="sv">Svenska</option>
           </select>
+          <button className="secondary small account-button" onClick={() => navigate('account')}>{user ? 'Account' : 'Sign in'}</button>
         </div>
       </header>
       <div className="content">
+        {offerImport && (view === 'home' || view === 'account') && <section className="daily-card">
+          <div><h2>Bring your guest progress</h2><p>Copy saved words, quiz scores, and practice history from this device into your account.</p></div>
+          <div className="account-actions">
+            <button className="primary" onClick={() => finishImport(true)}>Import progress</button>
+            <button className="text-button" onClick={() => finishImport(false)}>Skip</button>
+          </div>
+        </section>}
+        {view === 'account' && <>
+          <div className="page-heading"><h1>Account</h1></div>
+          <Account user={user} status={status} onSync={() => { void sync(); }} />
+        </>}
         {view === 'home' && <>
           <section className="hero">
             <div className="eyebrow">YOUR LANGUAGE, ELEVATED</div><h1>Find the right words.</h1>
