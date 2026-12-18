@@ -1,4 +1,4 @@
-import type { Language, Mode } from './content';
+import type { Language } from './content';
 
 export type Review = { due: string; interval: number };
 export type LanguageProgress = {
@@ -23,10 +23,12 @@ export function dateKey(date = new Date()) {
   return `${date.getFullYear()}-${month}-${day}`;
 }
 
-export function addDays(days: number) {
-  const date = new Date();
-  date.setDate(date.getDate() + days);
-  return dateKey(date);
+export function reviewAnswer(previous: Review | undefined, correct: boolean, date: Date) {
+  if (!previous || previous.due > dateKey(date)) return undefined;
+  const interval = correct ? Math.min(60, Math.max(1, previous.interval * 2)) : 0;
+  const due = new Date(date);
+  due.setDate(due.getDate() + interval);
+  return { previous, next: { interval, due: dateKey(due) } };
 }
 
 export function loadProgress(): Progress {
@@ -47,7 +49,7 @@ export function emptyProgress(): Progress {
   return { en: emptyLanguageProgress(), sv: emptyLanguageProgress() };
 }
 
-export function recordAttempt(progress: LanguageProgress, mode: Mode, id: string, today: string) {
+export function recordAttempt(progress: LanguageProgress, mode: string, id: string, today: string) {
   const completed = progress.completed + 1;
   const day = `day:${today}`;
   return {

@@ -11,14 +11,16 @@ const server = await createServer({
   configFile: false,
   appType: 'custom',
   optimizeDeps: { noDiscovery: true, include: [] },
-  server: { middlewareMode: true, hmr: false, watch: null },
+  server: { middlewareMode: true, hmr: false, ws: false, watch: null },
 });
 after(async () => {
   await server.close();
   await rm(cacheDir, { recursive: true, force: true });
 });
 const { applyProgressEvent, emptyProjection, newEvent, parseEvent, visibleProgress } = await server.ssrLoadModule('/src/progress-events.ts');
-const { emptyProgress } = await server.ssrLoadModule('/src/progress.ts');
+const { emptyProgress, reviewAnswer } = await server.ssrLoadModule('/src/progress.ts');
+const { dailyItems, matchesWord, practiceItems, quizItems } = await server.ssrLoadModule('/src/practice.ts');
+const { levelsByLanguage, wordBanks } = await server.ssrLoadModule('/src/practice-content.ts');
 const { cloudOutbox, guestImport, guestProjection, readCloud, saveCloud, writeCloudEvent, writeGuest } = await server.ssrLoadModule('/src/progress-storage.ts');
 const storage = new Map();
 globalThis.localStorage = {
@@ -103,4 +105,101 @@ test('keeps unsynced changes scoped to their account and clears acknowledged eve
   const cache = readCloud('first-account');
   assert.deepEqual(cloudOutbox('first-account', cache), []);
   assert.equal(visibleProgress(cache.projection).en.completed, 1);
+});
+
+test('preserves retired attempts and review schedules when replaying saved history', () => {
+  storage.clear();
+  const previous = { due: date, interval: 1 };
+  const next = { due: '2026-12-15', interval: 2 };
+  const events = [
+    newEvent('en', { type: 'word', word: 'nuance', review: previous }),
+    newEvent('en', { ...attempt, quiz: { level: 'Level 1', score: 9 } }),
+    newEvent('en', { ...attempt, mode: 'elevate', exercise: 'e1', challenge: { date, question: 1 } }),
+    newEvent('en', { ...attempt, mode: 'simplify', exercise: 's1' }),
+    newEvent('en', { ...attempt, mode: 'articulate', exercise: 'a1' }),
+    newEvent('en', { ...attempt, mode: 'vocabulary' }),
+    newEvent('en', { ...attempt, mode: 'recall', review: { word: 'nuance', previous, next } }),
+  ];
+  events.forEach(writeGuest);
+  const guest = visibleProgress(guestProjection()).en;
+  assert.deepEqual(guest, fold(events.map(parseEvent)).en);
+  assert.equal(guest.completed, 6);
+  assert.equal(guest.challenges[date], 1);
+  assert.equal(guest.bestQuiz['Level 1'], 9);
+  assert.deepEqual(guest.saved, { nuance: next });
+});
+
+test('builds a repeatable five-question daily challenge from the active modes in both languages', () => {
+  for (const language of ['en', 'sv']) {
+    const items = dailyItems(language, date);
+    assert.deepEqual(dailyItems(language, date), items);
+    assert.deepEqual(items.map(item => item.mode), ['quiz', 'fill', 'reverse', 'quiz', 'fill']);
+    assert.equal(new Set(items.map(item => item.id)).size, 5);
+    for (const item of items) {
+      const word = wordBanks[language].find(word => word.id === item.id);
+      assert.equal(item.answer, item.mode === 'quiz' ? word.definition : word.term);
+      if (item.mode === 'reverse') {
+        assert.equal(item.prompt, word.definition);
+        assert.equal(item.choices, undefined);
+      } else {
+        assert.equal(item.choices.length, 4);
+        assert.ok(item.choices.includes(item.answer));
+      }
+    }
+  }
+});
+
+test('offers three distinct word sets across all training modes without changing score keys', () => {
+  for (const language of ['en', 'sv']) {
+    const levels = levelsByLanguage[language];
+    assert.deepEqual(levels.map(level => level.name), ['Intermediate', 'Advanced', 'Expert']);
+    assert.deepEqual(levels.map(level => level.scoreKey), ['Level 1', 'Level 2', 'Level 3']);
+    const allIds = levels.flatMap(level => level.wordIds);
+    assert.equal(new Set(allIds).size, allIds.length);
+    assert.deepEqual(new Set(allIds), new Set(wordBanks[language].map(word => word.id)));
+
+    const progress = emptyProgress()[language];
+    for (const level of levels) {
+      assert.equal(quizItems(language, level.wordIds).length, 10);
+      for (const mode of ['fill', 'reverse']) {
+        const items = practiceItems(mode, language, level.wordIds, progress, date);
+        assert.equal(items.length, 5);
+        assert.ok(items.every(item => level.wordIds.includes(item.id)));
+      }
+    }
+  }
+});
+
+test('puts due words first in Reverse Quiz and keeps five questions in both languages', () => {
+  for (const language of ['en', 'sv']) {
+    const [selected, other] = levelsByLanguage[language];
+    const [later, first, future] = selected.wordIds;
+    const progress = emptyProgress()[language];
+    progress.saved[later] = { due: date, interval: 1 };
+    progress.saved[first] = { due: '2026-12-12', interval: 2 };
+    progress.saved[future] = { due: '2026-12-14', interval: 4 };
+    progress.saved[other.wordIds[0]] = { due: '2026-12-11', interval: 2 };
+
+    const items = practiceItems('reverse', language, selected.wordIds, progress, date);
+    assert.equal(items.length, 5);
+    assert.deepEqual(items.slice(0, 2).map(item => item.id), [first, later]);
+    assert.ok(items.every(item => selected.wordIds.includes(item.id)));
+    assert.ok(items.every(item => item.mode === 'reverse' && matchesWord(` ${item.answer.toLocaleLowerCase(language)}! `, item.answer, language)));
+  }
+});
+
+test('updates only due Reverse Quiz reviews and keeps missed words due', () => {
+  const now = new Date(2026, 11, 13);
+  const today = { due: date, interval: 4 };
+  assert.equal(reviewAnswer(undefined, true, now), undefined);
+  assert.equal(reviewAnswer({ ...today, due: '2026-12-14' }, true, now), undefined);
+  assert.deepEqual(reviewAnswer(today, true, now).next, { due: '2026-12-21', interval: 8 });
+  assert.deepEqual(reviewAnswer({ ...today, interval: 0 }, true, now).next, { due: '2026-12-14', interval: 1 });
+  assert.equal(reviewAnswer({ ...today, interval: 32 }, true, now).next.interval, 60);
+  const review = reviewAnswer(today, false, now);
+  const result = fold([
+    newEvent('en', { type: 'word', word: 'nuance', review: today }),
+    parseEvent(newEvent('en', { ...attempt, mode: 'reverse', review: { word: 'nuance', ...review } })),
+  ]);
+  assert.deepEqual(result.en.saved.nuance, { due: date, interval: 0 });
 });

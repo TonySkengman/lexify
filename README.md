@@ -2,22 +2,21 @@
 
 **Elevate your vocabulary.**
 
-Build your vocabulary and get better at saying what you mean. Lexify offers short English and Swedish exercises for rewriting sentences, learning words in context, and remembering them over time. [Try Lexify](https://trylexify.pages.dev/).
+Build your English or Swedish vocabulary with short quizzes and spaced repetition. [Try Lexify](https://trylexify.pages.dev/).
 
 ## What you can practice
 
 | Mode | What you do | Languages |
 | --- | --- | --- |
-| **Elevate** | Rewrite a sentence with more precise or expressive wording. | English |
-| **Simplify** | Rewrite formal or complicated language in plain words. | English, Swedish |
-| **Articulate** | Compare natural, professional, and diplomatic ways to express the same idea. | English |
-| **Vocabulary** | Learn a word in context and save it to your vocabulary. | English, Swedish |
 | **Word Quiz** | Choose the right meaning across 10-word levels and try to beat your best score. | English, Swedish |
 | **Fill in the Blank** | Pick the word that best fits a sentence. | English, Swedish |
-| **Reverse Quiz** | Recall the word from its definition, with an optional first-letter hint. | English, Swedish |
-| **Recall** | Review saved words using spaced repetition. | English, Swedish |
+| **Reverse Quiz** | Type the word that matches its definition, with an optional first-letter hint. Due words in your chosen difficulty come first. | English, Swedish |
 
-The **Daily Challenge** gives you five exercises each day. After a quiz, you can retry the words you missed or add them to Recall.
+Choose **Intermediate**, **Advanced**, or **Expert** in each training mode. The difficulty determines the words you practice. Word Quiz has ten words per difficulty, and Fill in the Blank and Reverse Quiz give you five questions per session.
+
+The **Daily Challenge** gives you five questions from the three modes each day. After a Word Quiz, you can retry missed words or schedule them for review in Reverse Quiz.
+
+Save words from any mode to **My vocabulary**. Correct answers on due Reverse Quiz reviews increase the time until the next review. Missed words stay due for another try.
 
 ## Your progress
 
@@ -32,7 +31,7 @@ npm ci
 npm run dev
 ```
 
-Open the URL Vite prints. Use `npm test` to check progress syncing and `npm run build` to create the production site in `dist`.
+Open the URL Vite prints. Use `npm test` to check practice and progress syncing and `npm run build` to create the production site in `dist`.
 
 ### Set up sign-in for your own deployment
 

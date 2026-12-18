@@ -1,9 +1,14 @@
-import type { Exercise, Language, Mode, Word } from './content';
-import { contextsByLanguage, wordBanks, writingByLanguage } from './practice-content';
+import type { Language, Mode, Word } from './content';
+import { contextsByLanguage, wordBanks } from './practice-content';
 import type { LanguageProgress } from './progress';
 
-export type PracticeItem = Exercise & { mode: Mode; choices?: string[] };
-export type QuizLevel = { name: string; wordIds: string[] };
+export type PracticeItem = {
+  id: string;
+  prompt: string;
+  answer: string;
+  note: string;
+} & ({ mode: 'reverse'; choices?: never } | { mode: 'quiz' | 'fill'; choices: string[] });
+export const practiceSize = 5;
 
 function shuffle<T>(items: readonly T[], random = Math.random) {
   const shuffled = [...items];
@@ -14,16 +19,8 @@ function shuffle<T>(items: readonly T[], random = Math.random) {
   return shuffled;
 }
 
-function wordItem(word: Word, language: Language, mode: Mode): PracticeItem {
-  const note = language === 'sv' ? `Exempel: ${word.example}` : `Example: ${word.example}`;
-  return {
-    id: word.id,
-    mode,
-    prompt: mode === 'reverse' ? word.definition : word.term,
-    answer: mode === 'reverse' ? word.term : word.definition,
-    note,
-    word: word.id,
-  };
+function exampleNote(word: Word, language: Language) {
+  return language === 'sv' ? `Exempel: ${word.example}` : `Example: ${word.example}`;
 }
 
 function options(word: Word, bank: Word[], field: 'term' | 'definition', random: () => number) {
@@ -34,12 +31,20 @@ function options(word: Word, bank: Word[], field: 'term' | 'definition', random:
 }
 
 function quizItem(word: Word, language: Language, random = Math.random): PracticeItem {
-  return { ...wordItem(word, language, 'quiz'), choices: options(word, wordBanks[language], 'definition', random) };
+  return {
+    id: word.id,
+    mode: 'quiz',
+    prompt: word.term,
+    answer: word.definition,
+    note: exampleNote(word, language),
+    choices: options(word, wordBanks[language], 'definition', random),
+  };
 }
 
 function fillItem(word: Word, sentence: string, language: Language, random: () => number): PracticeItem {
   return {
-    ...wordItem(word, language, 'fill'),
+    id: word.id,
+    mode: 'fill',
     prompt: sentence,
     answer: word.term,
     note: word.definition,
@@ -52,32 +57,33 @@ export function quizItems(language: Language, ids: string[]) {
   return shuffle(words).map(word => quizItem(word, language));
 }
 
-export const isWritingMode = (mode: Mode) => mode === 'elevate' || mode === 'simplify' || mode === 'articulate';
-
 function pool(mode: Mode, language: Language, random = Math.random): PracticeItem[] {
   const bank = wordBanks[language];
-  if (isWritingMode(mode)) return writingByLanguage[language][mode].map(item => ({ ...item, mode }));
   if (mode === 'quiz') return bank.map(word => quizItem(word, language, random));
   if (mode === 'fill') return contextsByLanguage[language].map(([id, sentence]) => {
     const word = bank.find(candidate => candidate.id === id);
     if (!word) throw new Error(`Unknown context word: ${id}`);
     return fillItem(word, sentence, language, random);
   });
-  return bank.map(word => wordItem(word, language, mode));
+  return bank.map(word => ({
+    id: word.id, mode: 'reverse', prompt: word.definition, answer: word.term, note: exampleNote(word, language),
+  }));
 }
 
-export function practiceItems(mode: Mode, language: Language, progress: LanguageProgress, today: string) {
-  const candidates = pool(mode, language);
+export function practiceItems(mode: Exclude<Mode, 'quiz'>, language: Language, wordIds: string[], progress: LanguageProgress, today: string) {
   const lastSeen = (item: PracticeItem) => progress.seen[`${mode}:${item.id}`] ?? 0;
-  if (mode === 'recall') {
-    return candidates.filter(item => progress.saved[item.id]?.due <= today)
-      .sort((a, b) => progress.saved[a.id].due.localeCompare(progress.saved[b.id].due) || lastSeen(a) - lastSeen(b))
-      .slice(0, 10);
-  }
-  return shuffle(candidates).sort((a, b) => lastSeen(a) - lastSeen(b)).slice(0, 5);
+  const candidates = shuffle(pool(mode, language).filter(item => wordIds.includes(item.id)))
+    .sort((a, b) => lastSeen(a) - lastSeen(b));
+  if (mode === 'fill') return candidates.slice(0, practiceSize);
+
+  const isDue = (item: PracticeItem) => progress.saved[item.id]?.due <= today;
+  const due = candidates.filter(isDue)
+    .sort((a, b) => progress.saved[a.id].due.localeCompare(progress.saved[b.id].due));
+  return [...due, ...candidates.filter(item => !isDue(item))].slice(0, practiceSize);
 }
 
-export const dailyGoal = 5;
+const dailyModes: Mode[] = ['quiz', 'fill', 'reverse', 'quiz', 'fill'];
+export const dailyGoal = dailyModes.length;
 
 export function dailyItems(language: Language, date: string) {
   const day = Math.floor(Date.parse(date) / 86_400_000);
@@ -86,12 +92,12 @@ export function dailyItems(language: Language, date: string) {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     return seed / 2 ** 32;
   };
-  const slots: Mode[] = language === 'en'
-    ? ['elevate', 'fill', 'simplify', 'quiz', 'articulate']
-    : ['simplify', 'fill', 'quiz', 'reverse', 'simplify'];
-  return slots.map((mode, index) => {
-    const candidates = pool(mode, language, random);
-    return candidates[(day + index) % candidates.length];
+  const usedWords = new Set<string>();
+  return dailyModes.map((mode, index) => {
+    const candidates = pool(mode, language, random).filter(item => !usedWords.has(item.id));
+    const item = candidates[(day + index) % candidates.length];
+    usedWords.add(item.id);
+    return item;
   });
 }
 

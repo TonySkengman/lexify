@@ -1,9 +1,12 @@
 import { modes, type Language, type Mode } from './content';
 import { emptyProgress, recordAttempt, type LanguageProgress, type Progress, type Review } from './progress';
 
+// Guest and account event logs still contain attempts from retired modes.
+const retiredModes = ['elevate', 'simplify', 'articulate', 'vocabulary', 'recall'] as const;
+const storedModes = [...modes.map(mode => mode.id), ...retiredModes];
 type Challenge = { date: string; question: number };
 type Attempt = {
-  type: 'attempt'; mode: Mode; exercise: string; date: string;
+  type: 'attempt'; mode: Mode | typeof retiredModes[number]; exercise: string; date: string;
   challenge?: Challenge;
   quiz?: { level: string; score: number };
   review?: { word: string; previous: Review; next: Review };
@@ -157,7 +160,7 @@ export function parseEvent(value: unknown): ProgressEvent | null {
   if (event.type === 'schedule' && dateString(event.today) && Array.isArray(event.words)) {
     return { ...base, type: 'schedule', today: event.today, words: event.words.filter(safeString) };
   }
-  const mode = modes.find(mode => mode.id === event.mode)?.id;
+  const mode = storedModes.find(mode => mode === event.mode);
   if (event.type !== 'attempt' || !mode || !safeString(event.exercise) || !dateString(event.date)) return null;
   const attempt: ProgressEvent = { ...base, type: 'attempt', mode, exercise: event.exercise, date: event.date };
   const challenge = object(event.challenge);
