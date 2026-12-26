@@ -1,4 +1,4 @@
-import { modes, type Language, type Mode } from './content';
+import { modes, roundSizes, type Language, type Mode } from './content';
 import { emptyProgress, recordAttempt, type LanguageProgress, type Progress, type Review } from './progress';
 
 // Guest and account event logs still contain attempts from retired modes.
@@ -7,6 +7,7 @@ const storedModes = [...modes.map(mode => mode.id), ...retiredModes];
 type Challenge = { date: string; question: number };
 type Attempt = {
   type: 'attempt'; mode: Mode | typeof retiredModes[number]; exercise: string; date: string;
+  correct?: boolean;
   challenge?: Challenge;
   quiz?: { level: string; score: number };
   review?: { word: string; previous: Review; next: Review };
@@ -46,6 +47,7 @@ function mergeLegacy(first: LanguageProgress, second: LanguageProgress): Languag
     saved: { ...second.saved, ...first.saved },
     byMode: maxValues(first.byMode, second.byMode),
     seen: maxValues(first.seen, second.seen),
+    misses: {},
     bestQuiz: maxValues(first.bestQuiz, second.bestQuiz),
     challenges: maxValues(first.challenges, second.challenges),
   };
@@ -76,7 +78,7 @@ export function applyProgressEvent(projection: Projection, event: ProgressEvent)
   const practice = projection.practice[language];
   const key = event.challenge && `${event.challenge.date}:${event.challenge.question}`;
   if (key && Object.hasOwn(projection.daily[language], key)) return projection;
-  const updated = recordAttempt(practice, event.mode, event.exercise, event.date);
+  const updated = recordAttempt(practice, event.mode, event.exercise, event.date, event.correct);
   const seenId = `${event.mode}:${event.exercise}`;
   updated.seen[seenId] = Math.max(practice.seen[seenId] ?? 0, event.at);
   let next = { ...projection, practice: { ...projection.practice, [language]: updated } };
@@ -116,7 +118,7 @@ export function visibleProgress(projection: Projection): Progress {
       }
     }
     return { completed, byMode, saved, days: [...new Set([...base.days, ...practice.days])],
-      seen: maxValues(base.seen, practice.seen), bestQuiz: maxValues(base.bestQuiz, practice.bestQuiz),
+      seen: maxValues(base.seen, practice.seen), misses: practice.misses ?? {}, bestQuiz: maxValues(base.bestQuiz, practice.bestQuiz),
       challenges: maxValues(base.challenges, practice.challenges) };
   }
   return { en: languageProgress('en'), sv: languageProgress('sv') };
@@ -125,7 +127,7 @@ export function visibleProgress(projection: Projection): Progress {
 function object(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
-const safeString = (value: unknown): value is string => typeof value === 'string' && /^[\w: -]{1,100}$/.test(value) && !['__proto__', 'constructor', 'prototype'].includes(value);
+const safeString = (value: unknown): value is string => typeof value === 'string' && /^[\wåäö: -]{1,100}$/.test(value) && !['__proto__', 'constructor', 'prototype'].includes(value);
 const dateString = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
 const integer = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 
@@ -144,6 +146,7 @@ export function sanitizeLegacy(value: unknown): LanguageProgress {
     completed: integer(data.completed) ? data.completed : 0,
     days: Array.isArray(data.days) ? data.days.filter(dateString) : [],
     byMode: safeMap(data.byMode, integer), seen: safeMap(data.seen, integer),
+    misses: {},
     bestQuiz: safeMap(data.bestQuiz, integer), challenges: safeMap(data.challenges, integer),
     saved: safeMap(data.saved, validReview),
   };
@@ -163,13 +166,18 @@ export function parseEvent(value: unknown): ProgressEvent | null {
   const mode = storedModes.find(mode => mode === event.mode);
   if (event.type !== 'attempt' || !mode || !safeString(event.exercise) || !dateString(event.date)) return null;
   const attempt: ProgressEvent = { ...base, type: 'attempt', mode, exercise: event.exercise, date: event.date };
+  if (typeof event.correct === 'boolean') attempt.correct = event.correct;
   const challenge = object(event.challenge);
   const quiz = object(event.quiz);
   const review = object(event.review);
   if (dateString(challenge.date) && integer(challenge.question) && challenge.question > 0 && challenge.question <= 5) {
     attempt.challenge = { date: challenge.date, question: challenge.question };
   }
-  if (safeString(quiz.level) && integer(quiz.score) && quiz.score <= 10) attempt.quiz = { level: quiz.level, score: quiz.score };
+  if (safeString(quiz.level) && integer(quiz.score)) {
+    const level = quiz.level;
+    const size = roundSizes.find(size => level.endsWith(`:${size}`)) ?? 10;
+    if (quiz.score <= size) attempt.quiz = { level, score: quiz.score };
+  }
   if (safeString(review.word) && validReview(review.previous) && validReview(review.next)) {
     attempt.review = { word: review.word, previous: review.previous, next: review.next };
   }

@@ -18,9 +18,12 @@ after(async () => {
   await rm(cacheDir, { recursive: true, force: true });
 });
 const { applyProgressEvent, emptyProjection, newEvent, parseEvent, visibleProgress } = await server.ssrLoadModule('/src/progress-events.ts');
-const { emptyProgress, reviewAnswer } = await server.ssrLoadModule('/src/progress.ts');
-const { dailyItems, matchesWord, practiceItems, quizItems } = await server.ssrLoadModule('/src/practice.ts');
+const { emptyProgress, recordAttempt, reviewAnswer } = await server.ssrLoadModule('/src/progress.ts');
+const { dailyItems, matchesWord, practiceItems, quizItems, weakWordItems } = await server.ssrLoadModule('/src/practice.ts');
+const { contrasts } = await server.ssrLoadModule('/src/additional-words.ts');
 const { levelsByLanguage, wordBanks } = await server.ssrLoadModule('/src/practice-content.ts');
+const { bankFromRows, bundledVocabulary } = await server.ssrLoadModule('/src/vocabulary.ts');
+const { roundSizes, quizScoreKey } = await server.ssrLoadModule('/src/content.ts');
 const { cloudOutbox, guestImport, guestProjection, readCloud, saveCloud, writeCloudEvent, writeGuest } = await server.ssrLoadModule('/src/progress-storage.ts');
 const storage = new Map();
 globalThis.localStorage = {
@@ -44,6 +47,18 @@ test('merges attempts and retains each language’s best score', () => {
   assert.equal(result.en.bestQuiz['Level 1'], 9);
   assert.equal(result.sv.completed, 1);
   assert.equal(result.sv.bestQuiz['Level 1'], 6);
+});
+
+test('builds the selected round length and keeps records separate from legacy scores', () => {
+  const ids = levelsByLanguage.en[0].wordIds;
+  const events = roundSizes.map(size => {
+    const round = quizItems('en', ids, undefined, undefined, size);
+    assert.equal(new Set(round.map(item => item.id)).size, size);
+    return parseEvent(newEvent('en', { ...attempt, quiz: { level: quizScoreKey('Level 1', size), score: size - 1 } }));
+  });
+  const invalid = parseEvent(newEvent('en', { ...attempt, quiz: { level: quizScoreKey('Level 1', 5), score: 6 } }));
+  assert.equal(invalid.quiz, undefined);
+  assert.deepEqual(fold([...events, invalid]).en.bestQuiz, { 'Level 1:5': 4, 'Level 1': 9, 'Level 1:15': 14, 'Level 1:20': 19 });
 });
 
 test('counts a daily question once across retries and legacy imports', () => {
@@ -149,7 +164,7 @@ test('builds a repeatable five-question daily challenge from the active modes in
   }
 });
 
-test('offers three distinct word sets across all training modes without changing score keys', () => {
+test('rotates through all 40 words at each difficulty across all training modes', () => {
   for (const language of ['en', 'sv']) {
     const levels = levelsByLanguage[language];
     assert.deepEqual(levels.map(level => level.name), ['Intermediate', 'Advanced', 'Expert']);
@@ -158,19 +173,106 @@ test('offers three distinct word sets across all training modes without changing
     assert.equal(new Set(allIds).size, allIds.length);
     assert.deepEqual(new Set(allIds), new Set(wordBanks[language].map(word => word.id)));
 
-    const progress = emptyProgress()[language];
+    assert.equal(new Set(wordBanks[language].map(word => word.term.toLowerCase())).size, allIds.length);
     for (const level of levels) {
-      assert.equal(quizItems(language, level.wordIds).length, 10);
-      for (const mode of ['fill', 'reverse']) {
-        const items = practiceItems(mode, language, level.wordIds, progress, date);
-        assert.equal(items.length, 5);
-        assert.ok(items.every(item => level.wordIds.includes(item.id)));
+      assert.equal(level.wordIds.length, 40);
+      assert.deepEqual(quizItems(language, [level.wordIds[0]]).map(item => item.id), [level.wordIds[0]]);
+      for (const mode of ['quiz', 'fill', 'reverse']) {
+        const roundSize = 10;
+        const practicedIds = new Set();
+        let progress = emptyProgress()[language];
+        for (let round = 0; round < level.wordIds.length / roundSize; round++) {
+          const items = mode === 'quiz' ? quizItems(language, level.wordIds, progress)
+            : practiceItems(mode, language, level.wordIds, progress, date);
+          assert.equal(items.length, roundSize);
+          for (const item of items) {
+            assert.ok(!practicedIds.has(item.id), `${language}/${mode} repeated ${item.id} before covering the level`);
+            practicedIds.add(item.id);
+            progress = recordAttempt(progress, mode, item.id, date, true);
+            if (mode === 'fill') assert.equal(item.prompt.split('___').length, 2);
+            if (mode !== 'reverse') {
+              assert.equal(new Set(item.choices).size, 4);
+              assert.ok(item.choices.includes(item.answer));
+            }
+          }
+        }
+        assert.deepEqual(practicedIds, new Set(level.wordIds));
       }
     }
   }
 });
 
-test('puts due words first in Reverse Quiz and keeps five questions in both languages', () => {
+test('includes a curated contrast with four distinct choices and feedback at every difficulty', () => {
+  for (const language of ['en', 'sv']) {
+    for (const level of levelsByLanguage[language]) {
+      const questions = practiceItems('fill', language, level.wordIds, emptyProgress()[language], date);
+      const question = questions.find(item => contrasts[language].some(([id]) => id === item.id));
+      assert.ok(question);
+      const [, sentence, alternatives, explanation] = contrasts[language].find(([id]) => id === question.id);
+      assert.equal(question.prompt, sentence);
+      assert.equal(question.note, explanation);
+      assert.deepEqual(new Set(question.choices), new Set([
+        question.answer,
+        ...alternatives.map(id => wordBanks[language].find(word => word.id === id).term),
+      ]));
+      assert.equal(question.choices.length, 4);
+    }
+  }
+});
+
+test('exposes 50 new words per language and uses additional database rows in practice', t => {
+  for (const language of ['en', 'sv']) {
+    const rows = bundledVocabulary(language);
+    const legacy = new Set(wordBanks[language].map(word => word.id));
+    assert.equal(rows.length, 170);
+    assert.equal(new Set(rows.map(row => row.id)).size, rows.length);
+    assert.equal(new Set(rows.map(row => row.term.toLocaleLowerCase(language))).size, rows.length);
+    assert.equal(rows.filter(row => !legacy.has(row.id)).length, 50);
+    assert.ok(rows.every(row => row.contexts.length && row.contexts.every(prompt => prompt.split('___').length === 2)));
+    assert.ok(rows.every(row => parseEvent(newEvent(language, { type: 'word', word: row.id, review: null }))));
+  }
+
+  const added = {
+    id: 'database-test-word', language: 'en', difficulty: 'Intermediate', term: 'Distil', kind: 'verb',
+    definition: 'To extract the essential meaning from something.',
+    example: 'She had to distil a long report into one paragraph.',
+    contexts: ['She tried to ___ a forty-page report into one paragraph.', 'The challenge was to ___ hours of discussion into three points.'],
+  };
+  const bank = bankFromRows([...bundledVocabulary('en'), added], 'en');
+  const progress = emptyProgress().en;
+  assert.ok(bank.levels[0].wordIds.includes(added.id));
+  assert.equal(quizItems('en', [added.id], progress, bank)[0].answer, added.definition);
+  assert.equal(practiceItems('reverse', 'en', [added.id], progress, date, bank)[0].answer, added.term);
+
+  const random = t.mock.method(Math, 'random', () => 0);
+  assert.equal(practiceItems('fill', 'en', [added.id], progress, date, bank)[0].prompt, added.contexts[0]);
+  random.mock.mockImplementation(() => 0.75);
+  assert.equal(practiceItems('fill', 'en', [added.id], progress, date, bank)[0].prompt, added.contexts[1]);
+});
+
+test('syncs missed words across modes and gives due reviews priority across difficulties', () => {
+  storage.clear();
+  const saved = newEvent('en', { type: 'word', word: 'perfunctory', review: { due: date, interval: 1 } });
+  const miss = newEvent('en', { ...attempt, correct: false });
+  const secondMiss = newEvent('en', { ...attempt, mode: 'fill', correct: false });
+  const oldAttempt = newEvent('en', attempt);
+  const passed = newEvent('en', { ...attempt, mode: 'reverse', correct: true });
+  const before = fold([saved, miss, oldAttempt]).en;
+  assert.deepEqual(weakWordItems('en', before, date).map(item => item.id), ['perfunctory']);
+
+  [saved, miss, secondMiss, oldAttempt].forEach(writeGuest);
+  const imported = fold(guestImport().map(parseEvent));
+  assert.deepEqual(imported.en.misses, { nuance: 2 });
+  assert.deepEqual(imported.sv.misses, {});
+  const items = weakWordItems('en', imported.en, date);
+  assert.deepEqual(items.map(item => item.id), ['perfunctory', 'nuance']);
+  assert.ok(items.every(item => item.mode === 'reverse'));
+
+  const after = fold([saved, miss, secondMiss, oldAttempt, passed].map(parseEvent)).en;
+  assert.deepEqual(weakWordItems('en', after, date).map(item => item.id), ['perfunctory']);
+});
+
+test('supports every practice length in both languages and keeps due words first', () => {
   for (const language of ['en', 'sv']) {
     const [selected, other] = levelsByLanguage[language];
     const [later, first, future] = selected.wordIds;
@@ -180,11 +282,19 @@ test('puts due words first in Reverse Quiz and keeps five questions in both lang
     progress.saved[future] = { due: '2026-12-14', interval: 4 };
     progress.saved[other.wordIds[0]] = { due: '2026-12-11', interval: 2 };
 
-    const items = practiceItems('reverse', language, selected.wordIds, progress, date);
-    assert.equal(items.length, 5);
-    assert.deepEqual(items.slice(0, 2).map(item => item.id), [first, later]);
-    assert.ok(items.every(item => selected.wordIds.includes(item.id)));
-    assert.ok(items.every(item => item.mode === 'reverse' && matchesWord(` ${item.answer.toLocaleLowerCase(language)}! `, item.answer, language)));
+    assert.equal(practiceItems('reverse', language, selected.wordIds, progress, date).length, 10);
+    assert.equal(practiceItems('fill', language, selected.wordIds, progress, date).length, 10);
+    for (const size of roundSizes) {
+      const reverse = practiceItems('reverse', language, selected.wordIds, progress, date, undefined, size);
+      assert.equal(new Set(reverse.map(item => item.id)).size, size);
+      assert.deepEqual(reverse.slice(0, 2).map(item => item.id), [first, later]);
+      assert.ok(reverse.every(item => selected.wordIds.includes(item.id)));
+      assert.ok(reverse.every(item => item.mode === 'reverse' && matchesWord(` ${item.answer.toLocaleLowerCase(language)}! `, item.answer, language)));
+
+      const fill = practiceItems('fill', language, selected.wordIds, progress, date, undefined, size);
+      assert.equal(new Set(fill.map(item => item.id)).size, size);
+      assert.ok(fill.every(item => item.mode === 'fill' && selected.wordIds.includes(item.id)));
+    }
   }
 });
 

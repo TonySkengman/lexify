@@ -1,4 +1,5 @@
 import { quizLevels, words, type DifficultyLevel, type Language, type Word } from './content';
+import { additionalBank, additionalWords } from './additional-words';
 
 type WordEntry = [id: string, term: string, definition: string, example: string];
 
@@ -73,8 +74,12 @@ const swedishExpertWords = [
   ]),
 ];
 
-export const wordBanks: Record<Language, Word[]> = { en: [...words, ...advancedWords], sv: [...swedishWords, ...swedishExpertWords] };
-export const levelsByLanguage: Record<Language, DifficultyLevel[]> = {
+export const dailyWordBanks: Record<Language, Word[]> = { en: [...words, ...advancedWords], sv: [...swedishWords, ...swedishExpertWords] };
+export const wordBanks: Record<Language, Word[]> = {
+  en: [...dailyWordBanks.en, ...additionalBank('en')],
+  sv: [...dailyWordBanks.sv, ...additionalBank('sv')],
+};
+const baseLevels: Record<Language, DifficultyLevel[]> = {
   en: [...quizLevels, { name: 'Expert', scoreKey: 'Level 3', wordIds: advancedWords.map(word => word.id) }],
   sv: [
     { name: 'Intermediate', scoreKey: 'Level 1', wordIds: ['sv-styrka', 'sv-avvakta', 'sv-bestrida', 'sv-franga', 'sv-infria', 'sv-forbehall', 'sv-missforhallande', 'sv-vedertagen', 'sv-omstridd', 'sv-entydig'] },
@@ -83,7 +88,16 @@ export const levelsByLanguage: Record<Language, DifficultyLevel[]> = {
   ],
 };
 
-export const contextsByLanguage: Record<Language, [wordId: string, sentence: string][]> = {
+function expandedLevels(language: Language): DifficultyLevel[] {
+  return baseLevels[language].map(level => ({
+    ...level,
+    wordIds: [...level.wordIds, ...additionalWords[language][level.name].map(([id]) => id)],
+  }));
+}
+
+export const levelsByLanguage = { en: expandedLevels('en'), sv: expandedLevels('sv') };
+
+export const dailyContexts: Record<Language, [wordId: string, sentence: string][]> = {
   en: [
     ['substantiate', 'Before publishing the allegation, ask the source to ___ it with documents that support the claim.'],
     ['exacerbate', 'Driving through the roadworks at rush hour would ___ the congestion already there.'],

@@ -6,6 +6,15 @@ export type DifficultyLevel = {
   scoreKey: 'Level 1' | 'Level 2' | 'Level 3';
   wordIds: string[];
 };
+export const roundSizes = [5, 10, 15, 20] as const;
+export type RoundSize = typeof roundSizes[number];
+export const defaultRoundSize = 10;
+
+export function quizScoreKey(level: DifficultyLevel['scoreKey'], size: RoundSize) {
+  // Keep the original key for records from 10-word rounds.
+  return size === 10 ? level : `${level}:${size}`;
+}
+
 export const words: Word[] = [
  {id:'substantiate',term:'Substantiate',kind:'verb',definition:'To support a claim with evidence.',example:'Can you substantiate your allegations?'},
  {id:'exacerbate',term:'Exacerbate',kind:'verb',definition:'To make an existing problem worse.',example:'Delaying the decision may exacerbate the issue.'},

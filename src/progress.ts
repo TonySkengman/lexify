@@ -7,13 +7,14 @@ export type LanguageProgress = {
   saved: Record<string, Review>;
   byMode: Record<string, number>;
   seen: Record<string, number>;
+  misses: Record<string, number>;
   bestQuiz: Record<string, number>;
   challenges: Record<string, number>;
 };
 export type Progress = Record<Language, LanguageProgress>;
 
 function emptyLanguageProgress(): LanguageProgress {
-  return { completed: 0, days: [], saved: {}, byMode: {}, seen: {}, bestQuiz: {}, challenges: {} };
+  return { completed: 0, days: [], saved: {}, byMode: {}, seen: {}, misses: {}, bestQuiz: {}, challenges: {} };
 }
 const storageKey = 'lexify-progress-v2';
 
@@ -49,12 +50,19 @@ export function emptyProgress(): Progress {
   return { en: emptyLanguageProgress(), sv: emptyLanguageProgress() };
 }
 
-export function recordAttempt(progress: LanguageProgress, mode: string, id: string, today: string) {
+export function recordAttempt(progress: LanguageProgress, mode: string, id: string, today: string, correct?: boolean) {
   const completed = progress.completed + 1;
   const day = `day:${today}`;
+  let misses = progress.misses ?? {};
+  if (correct === false) misses = { ...misses, [id]: (misses[id] ?? 0) + 1 };
+  if (correct && Object.hasOwn(misses, id)) {
+    misses = { ...misses };
+    delete misses[id];
+  }
   return {
     ...progress,
     completed,
+    misses,
     days: progress.days.includes(today) ? progress.days : [...progress.days, today],
     byMode: { ...progress.byMode, [mode]: (progress.byMode[mode] ?? 0) + 1, [day]: (progress.byMode[day] ?? 0) + 1 },
     seen: { ...progress.seen, [`${mode}:${id}`]: completed },

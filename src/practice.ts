@@ -1,6 +1,8 @@
-import type { Language, Mode, Word } from './content';
-import { contextsByLanguage, wordBanks } from './practice-content';
+import { defaultRoundSize, type Language, type Mode, type RoundSize, type Word } from './content';
+import { contrasts } from './additional-words';
+import { dailyContexts, dailyWordBanks } from './practice-content';
 import type { LanguageProgress } from './progress';
+import { bundledPracticeBanks } from './vocabulary';
 
 export type PracticeItem = {
   id: string;
@@ -8,7 +10,6 @@ export type PracticeItem = {
   answer: string;
   note: string;
 } & ({ mode: 'reverse'; choices?: never } | { mode: 'quiz' | 'fill'; choices: string[] });
-export const practiceSize = 5;
 
 function shuffle<T>(items: readonly T[], random = Math.random) {
   const shuffled = [...items];
@@ -23,63 +24,115 @@ function exampleNote(word: Word, language: Language) {
   return language === 'sv' ? `Exempel: ${word.example}` : `Example: ${word.example}`;
 }
 
+const overlappingWords = [
+  ['substantiate', 'corroborate'], ['sv-styrka', 'sv-bestyrka'], ['sv-vidimera', 'sv-bestyrka'],
+  ['advocate', 'endorse'], ['credible', 'plausible'], ['feasible', 'viable'],
+  ['conundrum', 'predicament'], ['preclude', 'obviate'], ['repudiate', 'gainsay', 'recant'],
+  ['abrogate', 'rescind'], ['mitigate', 'attenuate', 'palliate'], ['decry', 'excoriate'],
+  ['coherent', 'cogent', 'pellucid'], ['contumacious', 'recalcitrant'],
+  ['sv-dementera', 'sv-vederlagga'], ['sv-sanktionera', 'sv-tillstyrka', 'sv-fororda'],
+  ['sv-evidens', 'sv-fog'], ['sv-forbehall', 'sv-forutsattning'], ['sv-forevandning', 'sv-avsikt'],
+  ['arbitrate', 'adjudicate'], ['abjure', 'recant', 'repudiate'], ['decry', 'fulminate'],
+  ['clarify', 'elaborate'], ['sporadic', 'transient'],
+  ['sv-tillgodose', 'sv-tillmotesga'], ['sv-sanktionera', 'sv-approbera', 'sv-promulgera'],
+  ['sv-avvaga', 'sv-beakta'], ['sv-disparat', 'sv-sarpraglad', 'sv-sui-generis'],
+  ['sv-fortal', 'sv-insinuation'], ['sv-vidimera', 'sv-bestyrka', 'sv-approbera'],
+];
+
 function options(word: Word, bank: Word[], field: 'term' | 'definition', random: () => number) {
-  // These two verbs can both fit a sentence about supporting a claim with records.
-  const equivalent = word.id === 'substantiate' ? 'corroborate' : word.id === 'corroborate' ? 'substantiate' : '';
-  const alternatives = shuffle(bank.filter(other => other.kind === word.kind && other.id !== word.id && other.id !== equivalent), random);
-  return shuffle([word[field], ...alternatives.slice(0, 3).map(other => other[field])], random);
+  const overlapping = new Set(overlappingWords.filter(group => group.includes(word.id)).flat());
+  const eligible = bank.filter(other => other.kind === word.kind && other[field] !== word[field] && !overlapping.has(other.id));
+  const alternatives = [...new Set(eligible.map(other => other[field]))];
+  return shuffle([word[field], ...shuffle(alternatives, random).slice(0, 3)], random);
 }
 
-function quizItem(word: Word, language: Language, random = Math.random): PracticeItem {
+function quizItem(word: Word, language: Language, bank: Word[], random = Math.random): PracticeItem {
   return {
     id: word.id,
     mode: 'quiz',
     prompt: word.term,
     answer: word.definition,
     note: exampleNote(word, language),
-    choices: options(word, wordBanks[language], 'definition', random),
+    choices: options(word, bank, 'definition', random),
   };
 }
 
-function fillItem(word: Word, sentence: string, language: Language, random: () => number): PracticeItem {
+function fillItem(word: Word, sentence: string, bank: Word[], random: () => number): PracticeItem {
   return {
     id: word.id,
     mode: 'fill',
     prompt: sentence,
     answer: word.term,
     note: word.definition,
-    choices: options(word, wordBanks[language], 'term', random),
+    choices: options(word, bank, 'term', random),
   };
 }
 
-export function quizItems(language: Language, ids: string[]) {
-  const words = wordBanks[language].filter(word => ids.includes(word.id));
-  return shuffle(words).map(word => quizItem(word, language));
+export function quizItems(language: Language, ids: string[], progress?: LanguageProgress, bank = bundledPracticeBanks[language], size: RoundSize = defaultRoundSize) {
+  const allowed = new Set(ids);
+  const candidates = shuffle(bank.words.filter(word => allowed.has(word.id)));
+  if (progress) candidates.sort((a, b) => (progress.seen[`quiz:${a.id}`] ?? 0) - (progress.seen[`quiz:${b.id}`] ?? 0));
+  return shuffle(candidates.slice(0, size)).map(word => quizItem(word, language, bank.words));
 }
 
-function pool(mode: Mode, language: Language, random = Math.random): PracticeItem[] {
-  const bank = wordBanks[language];
-  if (mode === 'quiz') return bank.map(word => quizItem(word, language, random));
-  if (mode === 'fill') return contextsByLanguage[language].map(([id, sentence]) => {
-    const word = bank.find(candidate => candidate.id === id);
-    if (!word) throw new Error(`Unknown context word: ${id}`);
-    return fillItem(word, sentence, language, random);
-  });
-  return bank.map(word => ({
-    id: word.id, mode: 'reverse', prompt: word.definition, answer: word.term, note: exampleNote(word, language),
-  }));
+function reverseItem(word: Word, language: Language): PracticeItem {
+  return { id: word.id, mode: 'reverse', prompt: word.definition, answer: word.term, note: exampleNote(word, language) };
 }
 
-export function practiceItems(mode: Exclude<Mode, 'quiz'>, language: Language, wordIds: string[], progress: LanguageProgress, today: string) {
-  const lastSeen = (item: PracticeItem) => progress.seen[`${mode}:${item.id}`] ?? 0;
-  const candidates = shuffle(pool(mode, language).filter(item => wordIds.includes(item.id)))
+function dailyPool(mode: Mode, language: Language, random: () => number): PracticeItem[] {
+  // Daily progress stores a question index. Keep its original candidates stable across releases.
+  const bank = dailyWordBanks[language];
+  if (mode === 'quiz') return bank.map(word => quizItem(word, language, bank, random));
+  if (mode === 'reverse') return bank.map(word => reverseItem(word, language));
+  const words = new Map(bank.map(word => [word.id, word]));
+  return dailyContexts[language].map(([id, sentence]) => fillItem(words.get(id)!, sentence, bank, random));
+}
+
+export function weakWordItems(language: Language, progress: LanguageProgress, today: string, bank = bundledPracticeBanks[language]) {
+  const isDue = (word: Word) => Boolean(progress.saved[word.id]?.due <= today);
+  const misses = (word: Word) => progress.misses[word.id] ?? 0;
+  return bank.words.filter(word => isDue(word) || misses(word) >= 2)
+    .sort((a, b) => Number(isDue(b)) - Number(isDue(a))
+      || (isDue(a) && isDue(b) ? progress.saved[a.id].due.localeCompare(progress.saved[b.id].due) : 0)
+      || misses(b) - misses(a))
+    .slice(0, 5).map(word => reverseItem(word, language));
+}
+
+export function practiceItems(mode: Exclude<Mode, 'quiz'>, language: Language, wordIds: string[], progress: LanguageProgress, today: string, bank = bundledPracticeBanks[language], size: RoundSize = defaultRoundSize) {
+  const allowed = new Set(wordIds);
+  const lastSeen = (word: Word) => progress.seen[`${mode}:${word.id}`] ?? 0;
+  const candidates = shuffle(bank.words.filter(word => allowed.has(word.id)
+    && (mode === 'reverse' || bank.contexts.get(word.id)?.length)))
     .sort((a, b) => lastSeen(a) - lastSeen(b));
-  if (mode === 'fill') return candidates.slice(0, practiceSize);
+  if (mode === 'fill') {
+    const round = candidates.slice(0, size);
+    const closeChoices = new Map(contrasts[language].filter(([id, sentence]) => bank.contexts.get(id)?.includes(sentence))
+      .map(contrast => [contrast[0], contrast]));
+    const last = round.at(-1);
+    const freshContrast = (word: Word) => closeChoices.has(word.id) && lastSeen(word) === 0;
+    const featured = round.find(freshContrast) ?? candidates.find(freshContrast);
+    if (last && featured && !round.includes(featured)) {
+      round[round.length - 1] = featured;
+    }
+    const words = new Map(bank.words.map(word => [word.id, word]));
+    return round.map((word): PracticeItem => {
+      const contexts = bank.contexts.get(word.id)!;
+      const contrast = closeChoices.get(word.id);
+      const sentence = word === featured && contrast ? contrast[1] : contexts[Math.floor(Math.random() * contexts.length)];
+      if (contrast && sentence === contrast[1]) {
+        const terms = contrast[2].map(id => words.get(id)?.term);
+        if (terms.every(term => term !== undefined) && new Set([word.term, ...terms]).size === 4) {
+          return { id: word.id, mode: 'fill', prompt: sentence, answer: word.term, note: contrast[3], choices: shuffle([word.term, ...terms]) };
+        }
+      }
+      return fillItem(word, sentence, bank.words, Math.random);
+    });
+  }
 
-  const isDue = (item: PracticeItem) => progress.saved[item.id]?.due <= today;
+  const isDue = (word: Word) => progress.saved[word.id]?.due <= today;
   const due = candidates.filter(isDue)
     .sort((a, b) => progress.saved[a.id].due.localeCompare(progress.saved[b.id].due));
-  return [...due, ...candidates.filter(item => !isDue(item))].slice(0, practiceSize);
+  return [...due, ...candidates.filter(word => !isDue(word))].slice(0, size).map(word => reverseItem(word, language));
 }
 
 const dailyModes: Mode[] = ['quiz', 'fill', 'reverse', 'quiz', 'fill'];
@@ -94,7 +147,7 @@ export function dailyItems(language: Language, date: string) {
   };
   const usedWords = new Set<string>();
   return dailyModes.map((mode, index) => {
-    const candidates = pool(mode, language, random).filter(item => !usedWords.has(item.id));
+    const candidates = dailyPool(mode, language, random).filter(item => !usedWords.has(item.id));
     const item = candidates[(day + index) % candidates.length];
     usedWords.add(item.id);
     return item;
