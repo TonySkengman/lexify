@@ -26,11 +26,16 @@ export function ExerciseCard({
   soundEnabled, onSoundChange, onAnswer, onSave, onEnd, onAdvance,
 }: Props) {
   const [answer, setAnswer] = useState('');
+  const [selectedChoice, setSelectedChoice] = useState<string | null>(null);
   const [outcome, setOutcome] = useState<'submitted' | 'shown' | null>(null);
   const [hint, setHint] = useState(false);
   const { exercise: copy, dailyReview } = translations[language];
+  const card = useRef<HTMLElement>(null);
+  const choiceButtons = useRef<Array<HTMLButtonElement | null>>([]);
+  const confirmButton = useRef<HTMLButtonElement>(null);
   const nextButton = useRef<HTMLButtonElement>(null);
   const reverse = item.mode === 'reverse';
+  const canCheckAnswer = answer.trim().length > 0;
   const isCorrect = (response: string) => reverse ? matchesWord(response, item.answer, language) : response === item.answer;
   const revealed = outcome !== null;
   const correct = outcome === 'submitted' && isCorrect(answer);
@@ -43,6 +48,41 @@ export function ExerciseCard({
     if (revealed) nextButton.current?.focus({ preventScroll: true });
   }, [revealed]);
 
+  useEffect(() => {
+    if (reverse) return;
+
+    function handleShortcut(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const target = event.target;
+      if (!(target instanceof HTMLElement) || (target !== document.body && !card.current?.contains(target))) return;
+      if (target.closest('input, select, textarea, [contenteditable]')) return;
+
+      if (!revealed && /^[1-4]$/.test(event.key)) {
+        const choiceIndex = Number(event.key) - 1;
+        const choice = item.choices?.[choiceIndex];
+        if (choice === undefined) return;
+        event.preventDefault();
+        if (!event.repeat) {
+          setSelectedChoice(choice);
+          choiceButtons.current[choiceIndex]?.focus({ preventScroll: true });
+        }
+        return;
+      }
+
+      if (event.key !== 'Enter') return;
+      const button = revealed ? nextButton.current : confirmButton.current;
+      if (!button) return;
+      const focusedButton = target.closest('button');
+      if (focusedButton && focusedButton !== button && !focusedButton.matches('.quiz-choice')) return;
+
+      event.preventDefault();
+      if (!event.repeat) button.click();
+    }
+
+    window.addEventListener('keydown', handleShortcut);
+    return () => window.removeEventListener('keydown', handleShortcut);
+  }, [reverse, revealed, item.choices]);
+
   function submit(response: string) {
     if (revealed) return;
     setAnswer(response);
@@ -50,7 +90,7 @@ export function ExerciseCard({
     onAnswer(isCorrect(response));
   }
 
-  return <section className="exercise-card training-exercise">
+  return <section ref={card} className="exercise-card training-exercise">
     <div className="exercise-meta">
       <span>{copy.question(index + 1, total)}</span>
       <span className="exercise-streak-status" role="status">
@@ -69,16 +109,23 @@ export function ExerciseCard({
     {item.mode === 'reverse' ? !revealed && <>
       <label htmlFor="response">{copy.typeWord}</label>
       <textarea id="response" rows={2} lang={language} value={answer}
-        onChange={event => setAnswer(event.target.value)} placeholder={copy.placeholder} />
+        onChange={event => setAnswer(event.target.value)} placeholder={copy.placeholder}
+        onKeyDown={event => {
+          if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          if (canCheckAnswer && !event.repeat) submit(answer);
+        }} />
       <div className="hint-controls">
         <button className="text-button" onClick={() => setHint(true)} disabled={hint}>{copy.showHint}</button>
         <span className="muted" role="status">{hint && <>{copy.startsWith} <strong lang={language}>{item.answer[0]}</strong></>}</span>
       </div>
     </> : <div className="quiz-choices">
-      {item.choices.map(choice => {
+      {item.choices.map((choice, choiceIndex) => {
         const result = !revealed ? undefined : isCorrect(choice) ? 'correct' : choice === answer ? 'incorrect' : 'muted';
         return <button key={choice} className="secondary quiz-choice" disabled={revealed}
-          data-result={result} data-answer-hit={correct && result === 'correct'} onClick={() => submit(choice)}>
+          ref={button => { choiceButtons.current[choiceIndex] = button; }} aria-keyshortcuts={revealed ? undefined : String(choiceIndex + 1)}
+          data-selected={!revealed && choice === selectedChoice} data-result={result}
+          data-answer-hit={correct && result === 'correct'} onClick={() => submit(choice)}>
           <span lang={language}>{choice}</span>
           {result === 'correct' && <span className="answer-check" aria-hidden="true">✓</span>}
           {result === 'incorrect' && <span className="quiz-choice-cross" aria-hidden="true">×</span>}
@@ -112,14 +159,17 @@ export function ExerciseCard({
     <div className="exercise-actions">
       {!revealed && <>
         {reverse && <>
-          <button className="primary" disabled={!answer.trim()} onClick={() => submit(answer)}>{copy.checkAnswer}</button>
+          <button className="primary" disabled={!canCheckAnswer} onClick={() => submit(answer)}>{copy.checkAnswer}</button>
           <button className="secondary" onClick={() => setOutcome('shown')}>{copy.revealAnswer} →</button>
         </>}
+        {selectedChoice !== null && <button ref={confirmButton} className="primary" aria-keyshortcuts="Enter"
+          onClick={() => submit(selectedChoice)}>{copy.checkAnswer}</button>}
         <button className="text-button" onClick={onEnd}>{copy.endSession}</button>
       </>}
       {revealed && <>
         <button className="secondary small" onClick={() => onSave(item.id)}>{saved ? copy.removeSavedWord : copy.saveWord}</button>
-        <button ref={nextButton} className="primary" onClick={() => onAdvance(correct, outcome === 'submitted' ? answer : '')}>
+        <button ref={nextButton} className="primary" aria-keyshortcuts={reverse ? undefined : 'Enter'}
+          onClick={() => onAdvance(correct, outcome === 'submitted' ? answer : '')}>
           {last ? copy.seeResults : copy.nextQuestion} →
         </button>
       </>}

@@ -7,7 +7,7 @@ export function WordOfTheDay({ language, date }: { language: Language; date: str
   const word = wordForDate(language, date);
   if (!word) return null;
 
-  return <section className="daily-card word-of-the-day" aria-labelledby="word-of-the-day-heading">
+  return <section className="word-of-the-day" aria-labelledby="word-of-the-day-heading">
     <div>
       <h2 id="word-of-the-day-heading">{copy.wordOfTheDay}</h2>
       <p className="daily-word-term">{word.term}</p>

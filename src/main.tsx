@@ -7,6 +7,7 @@ import { dailyAnswers, DailyChallengeResult } from './DailyChallengeResult';
 import { defaultRoundSize, modes, quizScoreKey, roundSizes, type DifficultyLevel, type Language, type Mode, type RoundSize } from './content';
 import { ExerciseCard } from './ExerciseCard';
 import { displayName, greetingPeriod } from './greetings';
+import { LanguagePicker } from './LanguagePicker';
 import { OverviewGreeting } from './OverviewGreeting';
 import { dailyGoal, dailyItems, practiceItems, quizItems, weakWordItems, type PracticeItem } from './practice';
 import { dateKey, reviewAnswer, streak } from './progress';
@@ -63,6 +64,7 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
   const [dark, setDark] = useState(() => preference('lexify-theme') === 'dark');
   const [soundEnabled, setSoundEnabled] = useState(() => preference('lexify-answer-sound') !== 'off');
   const [view, setView] = useState<View>('home');
+  const modeEntry = useRef<HTMLElement>(null);
   const modeEntryHeading = useRef<HTMLHeadingElement>(null);
   const [hasReturnedToOverview, setHasReturnedToOverview] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
@@ -78,6 +80,24 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
     window.scrollTo(0, 0);
     modeEntryHeading.current?.focus({ preventScroll: true });
   }, [view]);
+  useEffect(() => {
+    function focusDifficulty(event: KeyboardEvent) {
+      const screen = modeEntry.current;
+      if (!screen || !/^[1-3]$/.test(event.key) || event.defaultPrevented || event.isComposing || event.repeat ||
+        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      const target = event.target;
+      if (!(target instanceof HTMLElement) || (target !== document.body && !screen.contains(target))) return;
+      if (target.closest('input, select, textarea, [contenteditable]')) return;
+
+      const level = screen.querySelector<HTMLButtonElement>(`button[aria-keyshortcuts="${event.key}"]:enabled`);
+      if (!level) return;
+      event.preventDefault();
+      level.focus();
+    }
+
+    window.addEventListener('keydown', focusDifficulty);
+    return () => window.removeEventListener('keydown', focusDifficulty);
+  }, []);
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
     remember('lexify-theme', dark ? 'dark' : 'light');
@@ -268,9 +288,7 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
         <div><span className="crumb">Lexify / </span>{pageTitle}</div>
         <div className="topbar-controls">
           <span className="streak">{copy.streak(streak(progress.days))} <span aria-hidden="true">✦</span></span>
-          <select className="language-select" aria-label={copy.language} value={language} onChange={event => changeLanguage(event.target.value as Language)}>
-            <option value="en" lang="en">English</option><option value="sv" lang="sv">Svenska</option>
-          </select>
+          <LanguagePicker language={language} label={copy.language} onChange={changeLanguage} />
           <button className="secondary small account-button" onClick={() => navigate('account')}>{user ? copy.accountPage : copy.account.signIn}</button>
         </div>
       </header>
@@ -282,9 +300,9 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
           <OverviewGreeting key={language} language={language} today={today} period={period} name={name} />
         </div>}
         {view === 'home' && <>
-          <div className="overview-grid overview-daily">
+          <div className="overview-daily">
             <WordOfTheDay language={language} date={today} />
-            <section className="daily-card daily-challenge" data-complete={dailyFinished} aria-labelledby="daily-challenge-heading">
+            <section className="daily-challenge" data-complete={dailyFinished} aria-labelledby="daily-challenge-heading">
               <div className="daily-challenge-heading">
                 <span className="daily-challenge-icon" aria-hidden="true">{dailyFinished ? '✓' : '↯'}</span>
                 <div>
@@ -381,7 +399,7 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
         {((activeMode && session) || view === 'daily' || view === 'weak') && <div className="page-heading">
           <h1>{pageTitle}</h1>
         </div>}
-        {activeMode && !session && <section key={activeMode.id} className="mode-entry" aria-labelledby="mode-entry-title">
+        {activeMode && !session && <section key={activeMode.id} ref={modeEntry} className="mode-entry" aria-labelledby="mode-entry-title">
           <header className="mode-entry-cover" data-mode={activeMode.id}>
             <span className="mode-icon" aria-hidden="true">{activeMode.icon}</span>
             <div>
@@ -402,7 +420,7 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
                 </select>
               </label>
             </div>
-            <div className="quiz-levels">{bank.levels.map(level => {
+            <div className="quiz-levels">{bank.levels.map((level, index) => {
               const mode = activeMode.id;
               const best = progress.bestQuiz[quizScoreKey(level.scoreKey, selectedRoundSize)];
               const dueCount = mode === 'reverse' ? due.filter(word => level.wordIds.includes(word.id)).length : 0;
@@ -410,7 +428,8 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
                 ? level.wordIds.filter(id => bank.contexts.get(id)?.length).length
                 : level.wordIds.length;
               const lastPlayed = level.scoreKey === lastLevel;
-              return <button key={level.scoreKey} className="secondary" data-last-played={lastPlayed || undefined} disabled={available < selectedRoundSize} onClick={() =>
+              return <button key={level.scoreKey} className="secondary" data-last-played={lastPlayed || undefined}
+                aria-keyshortcuts={available < selectedRoundSize ? undefined : String(index + 1)} disabled={available < selectedRoundSize} onClick={() =>
                 mode === 'quiz' ? startQuiz(level, selectedRoundSize) : startPractice(mode, level, selectedRoundSize)
               }>
                 <span>{copy.levels[level.name]}{lastPlayed && <small className="last-played-level">{copy.lastPlayedLevel}</small>}</span>
