@@ -23,6 +23,7 @@ export function Account({ user, language, status, onSync }: Props) {
   const [savingName, setSavingName] = useState(false);
   const savedName = displayName(user?.user_metadata.display_name);
   const nameInput = nameDraft ?? savedName;
+  const formattedCode = code.length > 4 ? `${code.slice(0, 4)}-${code.slice(4)}` : code;
 
   async function saveName(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -67,7 +68,7 @@ export function Account({ user, language, status, onSync }: Props) {
     setPending(true);
     setMessage('');
     try {
-      const { error } = await supabase.auth.verifyOtp({ email: sentTo, token: code.trim(), type: 'email' });
+      const { error } = await supabase.auth.verifyOtp({ email: sentTo, token: code, type: 'email' });
       if (error) setMessage('invalidCode');
     } catch { setMessage('connectionFailed'); }
     finally { setPending(false); }
@@ -113,8 +114,8 @@ export function Account({ user, language, status, onSync }: Props) {
       <form className="account-form" onSubmit={submit}>
         {sentTo ? <>
           <label htmlFor="account-code">{copy.codeSentTo(sentTo)}</label>
-          <input id="account-code" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6,10}"
-            maxLength={10} value={code} onChange={event => setCode(event.target.value)} required />
+          <input id="account-code" autoComplete="one-time-code" inputMode="numeric" placeholder="XXXX-XXXX" pattern="[0-9]{4}-[0-9]{4}"
+            value={formattedCode} onChange={event => setCode(event.target.value.replace(/\D/g, '').slice(0, 8))} required />
         </> : <>
           <label htmlFor="account-email">{copy.email}</label>
           <input id="account-email" type="email" autoComplete="email" value={email} onChange={event => setEmail(event.target.value)} required />

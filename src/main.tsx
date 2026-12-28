@@ -58,7 +58,7 @@ function App() {
 }
 
 function Workspace({ user, language, onLanguageChange }: { user: User | null; language: Language; onLanguageChange: (language: Language) => void }) {
-  const { progress: allProgress, dailyAttempts, dispatch, status, sync, offerImport, finishImport } = useWorkspaceProgress(user?.id);
+  const { progress: allProgress, dailyAttempts, dispatch, status, sync } = useWorkspaceProgress(user?.id);
   const bank = useVocabulary(language);
   const [dark, setDark] = useState(() => preference('lexify-theme') === 'dark');
   const [soundEnabled, setSoundEnabled] = useState(() => preference('lexify-answer-sound') !== 'off');
@@ -95,6 +95,8 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
 
   const copy = translations[language];
   const progress = allProgress[language];
+  const name = displayName(user?.user_metadata.display_name);
+  const accountInitial = Array.from(name || user?.email || 'G')[0].toLocaleUpperCase(language);
   const words = bank.words;
   const activeMode = modes.find(mode => mode.id === view);
   const selectedRoundSize = activeMode ? selectedRoundSizes[activeMode.id] : defaultRoundSize;
@@ -115,7 +117,7 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
   };
   const pageTitle = pageTitles[view];
   const item = session?.items[session.index];
-  const useWorkspaceColumn = activeMode || view === 'daily' || view === 'collection' || view === 'weak';
+  const useWorkspaceColumn = activeMode || view === 'daily' || view === 'collection' || view === 'weak' || view === 'account';
   const done = Boolean(session?.items.length && session.index >= session.items.length);
   const missedWords = session?.kind === 'quiz' ? words.filter(word => session.missed.includes(word.id)) : [];
   const missedDue = missedWords.every(word => progress.saved[word.id]?.due <= today);
@@ -247,16 +249,17 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
       <div className="sidebar-bottom">
         <button className="theme-toggle" onClick={() => setDark(!dark)}>{dark ? `☀ ${copy.lightMode}` : `☾ ${copy.darkMode}`}</button>
         <div className="guest">
-          {user ? <>
-            <span className="avatar" aria-hidden="true">{user.email?.[0]?.toUpperCase() ?? 'G'}</span>
-            <div><b>{copy.accountWorkspace}</b><small>{copy.syncStatus[status]}</small></div>
-          </> : <button type="button" className="guest-sign-in" onClick={() => navigate('account')}>
-            <span className="avatar" aria-hidden="true">G</span>
-            <span>
+          <button type="button" className="sidebar-account" onClick={() => navigate('account')}
+            aria-current={view === 'account' ? 'page' : undefined} aria-description={user ? copy.accountPage : undefined}>
+            <span className="avatar" aria-hidden="true">{accountInitial}</span>
+            {user ? <span className="sidebar-account-details">
+              <b>{name || copy.accountWorkspace} <span aria-hidden="true">→</span></b>
+              <small>{copy.syncStatus[status]}</small>
+            </span> : <span>
               <span className="guest-sign-in-label">{copy.account.signIn} <span aria-hidden="true">→</span></span>
               <small>{copy.guestWorkspace} · {copy.guestProgress}</small>
-            </span>
-          </button>}
+            </span>}
+          </button>
         </div>
       </div>
     </aside>
@@ -276,8 +279,7 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
       </button>}
       <div className={`content${useWorkspaceColumn ? ' workspace-column' : ''}${session ? ' training-content' : ''}`}>
         {view === 'home' && <div className={hasReturnedToOverview ? 'overview-greeting-entrance' : undefined}>
-          <OverviewGreeting key={language} language={language} today={today} period={period}
-            name={displayName(user?.user_metadata.display_name)} />
+          <OverviewGreeting key={language} language={language} today={today} period={period} name={name} />
         </div>}
         {view === 'home' && <>
           <div className="overview-grid overview-daily">
@@ -308,13 +310,6 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
             </button>)}</div>
           </section>
         </>}
-        {offerImport && (view === 'home' || view === 'account') && <section className="daily-card">
-          <div><h2>{copy.importHeading}</h2><p>{copy.importDescription}</p></div>
-          <div className="account-actions">
-            <button className="primary" onClick={() => finishImport(true)}>{copy.importProgress}</button>
-            <button className="text-button" onClick={() => finishImport(false)}>{copy.skip}</button>
-          </div>
-        </section>}
         {view === 'account' && <>
           <div className="page-heading"><h1>{pageTitle}</h1></div>
           <Account user={user} language={language} status={status} onSync={() => { void sync(); }} />

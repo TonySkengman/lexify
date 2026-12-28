@@ -1,9 +1,8 @@
-import { applyProgressEvent, emptyProjection, newEvent, newProgressId, parseEvent, sanitizeLegacy, visibleProgress, type ProgressEvent } from './progress-events';
+import { applyProgressEvent, emptyProjection, newEvent, parseEvent, sanitizeLegacy, type ProgressEvent } from './progress-events';
 import { loadProgress } from './progress';
 
 type Projection = ReturnType<typeof emptyProjection>;
 const guestPrefix = 'lexify-guest-event:';
-const guestIdKey = 'lexify-guest-id';
 const fallback = new Map<string, string>();
 
 export function read<T>(key: string, defaultValue: T): T {
@@ -34,40 +33,18 @@ function events(prefix: string) {
     .sort((a, b) => a.at - b.at);
 }
 
-function guestId() {
-  const id = read(guestIdKey, '');
-  if (id) return id;
-  const next = newProgressId();
-  write(guestIdKey, next);
-  return next;
-}
-
-export function guestEvents() {
+function guestEvents() {
   const base = loadProgress();
-  const id = guestId();
-  const imported = (['en', 'sv'] as const).flatMap(language => {
+  const legacyEvents = (['en', 'sv'] as const).flatMap(language => {
     const progress = sanitizeLegacy(base[language]);
     return progress.completed || Object.keys(progress.saved).length || progress.days.length || Object.keys(progress.bestQuiz).length
-      ? [newEvent(language, { type: 'legacy', progress }, `legacy:${id}:${language}`)] : [];
+      ? [newEvent(language, { type: 'legacy', progress }, `legacy:${language}`)] : [];
   });
-  return [...imported, ...events(guestPrefix)];
+  return [...legacyEvents, ...events(guestPrefix)];
 }
 
 export function guestProjection() {
   return guestEvents().reduce(applyProgressEvent, emptyProjection());
-}
-
-export function guestImport() {
-  const localEvents = guestEvents();
-  const finalProgress = visibleProgress(localEvents.reduce(applyProgressEvent, emptyProjection()));
-  const base = loadProgress();
-  const id = guestId();
-  const snapshots = (['en', 'sv'] as const).map(language => newEvent(language, {
-    type: 'legacy',
-    progress: { ...sanitizeLegacy(base[language]), saved: finalProgress[language].saved },
-  }, `legacy:${id}:${language}`));
-  const attempts = localEvents.flatMap(event => event.type === 'attempt' ? [{ ...event, review: undefined }] : []);
-  return [...snapshots, ...attempts];
 }
 
 export function writeGuest(event: ProgressEvent) {
@@ -107,6 +84,7 @@ export function saveCloud(userId: string, cache: CloudCache) {
   return cache;
 }
 
-export function isProgressKey(key: string | null) {
-  return !key || key.startsWith('lexify-cloud-') || key.startsWith(guestPrefix);
+export function isProgressKey(key: string | null, userId?: string) {
+  if (key === null) return true;
+  return userId ? key === cloudKey(userId) || key.startsWith(outboxPrefix(userId)) : key.startsWith(guestPrefix);
 }

@@ -29,7 +29,8 @@ const { contrasts } = await server.ssrLoadModule('/src/additional-words.ts');
 const { levelsByLanguage, wordBanks } = await server.ssrLoadModule('/src/practice-content.ts');
 const { bankFromRows, bundledVocabulary } = await server.ssrLoadModule('/src/vocabulary.ts');
 const { roundSizes, quizScoreKey } = await server.ssrLoadModule('/src/content.ts');
-const { cloudOutbox, guestImport, guestProjection, readCloud, saveCloud, writeCloudEvent, writeGuest } = await server.ssrLoadModule('/src/progress-storage.ts');
+const { cloudOutbox, guestProjection, readCloud, saveCloud, writeCloudEvent, writeGuest } = await server.ssrLoadModule('/src/progress-storage.ts');
+const { useWorkspaceProgress } = await server.ssrLoadModule('/src/useWorkspaceProgress.ts');
 const storage = new Map();
 globalThis.localStorage = {
   get length() { return storage.size; },
@@ -68,6 +69,11 @@ test('rotates through each daily greeting before repeating and supports optional
   assert.equal(new Set(rotation).size, bank.length);
   assert.equal(selectGreeting(bank, '2026-03-25', 'morning', ''), rotation[0]);
   assert.equal(selectGreeting([...bank].reverse(), days[0], 'morning', 'A$&'), `${rotation[0]}, A$&!`);
+  const unnamed = { id: 25, period: 'morning', text: 'Good morning!', named_text: null };
+  const mixed = [...bank, unnamed];
+  assert.deepEqual(days.map(day => selectGreeting(mixed, day, 'morning', 'Alex')), rotation.map(text => `${text}, Alex!`));
+  assert.ok([...days, '2026-03-25'].some(day => selectGreeting(mixed, day, 'morning', '') === unnamed.text));
+  assert.equal(selectGreeting([unnamed], days[0], 'morning', 'Alex'), undefined);
   assert.equal(selectGreeting(bank, days[0], 'night', ''), undefined);
   assert.deepEqual([4, 5, 10, 11, 17, 18, 22, 23].map(hour => greetingPeriod(new Date(2026, 2, 1, hour))),
     ['night', 'morning', 'morning', 'day', 'day', 'evening', 'evening', 'night']);
@@ -97,7 +103,7 @@ test('builds the selected round length and keeps records separate from legacy sc
   assert.deepEqual(fold([...events, invalid]).en.bestQuiz, { 'Level 1:5': 4, 'Level 1': 9, 'Level 1:15': 14, 'Level 1:20': 19 });
 });
 
-test('counts a daily question once across retries and legacy imports', () => {
+test('counts a daily question once across retries and legacy snapshots', () => {
   const old = emptyProgress().en;
   old.completed = 1;
   old.byMode = { quiz: 1, [`day:${date}`]: 1 };
@@ -163,7 +169,7 @@ test('shows saved daily answers after reopening and handles older results withou
   storage.clear();
 });
 
-test('an old review or guest import cannot undo an account word removal', () => {
+test('an old review or legacy snapshot cannot undo an account word removal', () => {
   const review = { due: date, interval: 0 };
   const old = { ...emptyProgress().en, saved: { nuance: review, assertion: review } };
   const result = fold([
@@ -182,7 +188,7 @@ test('rejects invalid events and sanitizes legacy records', () => {
   assert.deepEqual(imported.progress.saved, {});
 });
 
-test('imports existing guest progress while preserving the original guest data', () => {
+test('shows local history in guest mode and account history when signed in', () => {
   storage.clear();
   const old = emptyProgress();
   old.en.completed = 3;
@@ -190,13 +196,22 @@ test('imports existing guest progress while preserving the original guest data',
   storage.set('lexify-progress-v2', JSON.stringify(old));
   writeGuest(newEvent('en', { type: 'word', word: 'nuance', review: null }));
   writeGuest(newEvent('en', { type: 'word', word: 'assertion', review: { due: date, interval: 0 } }));
-  const fourth = newEvent('en', attempt);
-  writeGuest(fourth);
-  const imported = guestImport();
-  assert.ok(imported.some(event => event.id === fourth.id));
-  assert.deepEqual(fold(imported), visibleProgress(guestProjection()));
-  assert.deepEqual(imported.map(event => event.id), guestImport().map(event => event.id));
-  assert.equal(visibleProgress(guestProjection()).en.completed, 4);
+  writeGuest(newEvent('en', attempt));
+
+  const accountId = 'account';
+  const oldAccount = { ...emptyProgress().en, completed: 2 };
+  const legacy = newEvent('en', { type: 'legacy', progress: oldAccount });
+  saveCloud(accountId, { cursor: 1, projection: applyProgressEvent(emptyProjection(), legacy), acknowledged: [] });
+
+  function ProgressSummary({ userId }) {
+    const { progress } = useWorkspaceProgress(userId);
+    const { completed, saved } = progress.en;
+    return `${completed}:${Object.keys(saved).join(',')}`;
+  }
+
+  assert.equal(renderToStaticMarkup(createElement(ProgressSummary, { userId: accountId })), '2:');
+  assert.deepEqual(cloudOutbox(accountId, readCloud(accountId)), []);
+  assert.equal(renderToStaticMarkup(createElement(ProgressSummary)), '4:assertion');
 });
 
 test('keeps unsynced changes scoped to their account and clears acknowledged events', () => {
@@ -350,10 +365,10 @@ test('syncs missed words across modes and gives due reviews priority across diff
   assert.deepEqual(weakWordItems('en', before, date).map(item => item.id), ['perfunctory']);
 
   [saved, miss, secondMiss, oldAttempt].forEach(writeGuest);
-  const imported = fold(guestImport().map(parseEvent));
-  assert.deepEqual(imported.en.misses, { nuance: 2 });
-  assert.deepEqual(imported.sv.misses, {});
-  const items = weakWordItems('en', imported.en, date);
+  const progress = visibleProgress(guestProjection());
+  assert.deepEqual(progress.en.misses, { nuance: 2 });
+  assert.deepEqual(progress.sv.misses, {});
+  const items = weakWordItems('en', progress.en, date);
   assert.deepEqual(items.map(item => item.id), ['perfunctory', 'nuance']);
   assert.ok(items.every(item => item.mode === 'reverse'));
 

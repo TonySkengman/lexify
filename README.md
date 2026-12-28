@@ -22,6 +22,6 @@ From the overview, **Practice weak words** gives you a short Reverse Quiz sessio
 
 ## Your progress
 
-Start as a guest to save progress in your browser. Sign in with an emailed code to sync your vocabulary, quiz scores, streaks, and challenges across devices. You can import guest progress when you sign in. English and Swedish each have their own progress.
+Start as a guest to save progress in your browser. Sign in with an emailed code to sync your account’s vocabulary, quiz scores, streaks, and challenges across devices. English and Swedish each have their own progress.
 
 Built with React, TypeScript, Vite, Tailwind CSS, and Supabase.

@@ -411,6 +411,7 @@ html[data-theme='dark'] {
   padding: clamp(12px, 2vh, 20px) clamp(15px, 3vw, 35px) 20px;
 }
 .workspace-column > :is(.exercise-card, .empty) { max-width: none; }
+.workspace-column:has(> .account-card) { max-width: 850px; }
 .training-content .page-heading { margin-bottom: 12px; }
 .training-content .page-heading h1 { margin: 0; font-size: clamp(27px, 3.5vw, 36px); }
 .training-exercise { padding: clamp(16px, 3vw, 24px); }
@@ -565,7 +566,7 @@ html[data-theme='dark'] {
 @media (width > 650px) {
   .sidebar :is(nav, .training-caption) { border-top: 1px solid var(--line); }
 }
-.guest-sign-in {
+.sidebar-account {
   display: flex;
   align-items: center;
   gap: 9px;
@@ -576,16 +577,22 @@ html[data-theme='dark'] {
   text-align: left;
 }
 .sidebar .theme-toggle { border-radius: 8px; }
-.sidebar :is(.guest-sign-in, .theme-toggle):is(:hover, :focus-visible) {
+.sidebar :is(.sidebar-account, .theme-toggle):is(:hover, :focus-visible) {
   background: var(--green-light);
   color: var(--green);
   box-shadow: inset 3px 0 color-mix(in srgb, var(--focus) 40%, var(--line));
 }
-.app-shell[data-mode] .sidebar :is(.guest-sign-in, .theme-toggle):focus-visible { outline-color: var(--focus); }
-.guest-sign-in .avatar { flex-shrink: 0; }
+.app-shell[data-mode] .sidebar :is(.sidebar-account, .theme-toggle):focus-visible { outline-color: var(--focus); }
+.sidebar-account .avatar { flex-shrink: 0; }
+.sidebar-account-details { min-width: 0; overflow-wrap: anywhere; }
 .guest-sign-in-label { display: block; color: var(--green); font-size: 12px; font-weight: 700; }
 .topbar-controls { display: flex; align-items: center; gap: 14px; }
-.overview-greeting h1 { font-size: clamp(32px, 4vw, 52px); overflow-wrap: anywhere; }
+.overview-greeting h1 {
+  font-size: clamp(32px, 4vw, 52px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 @media (prefers-reduced-motion: no-preference) {
   .overview-greeting-entrance { animation: overview-greeting-in 280ms ease-out; }
   @keyframes overview-greeting-in {

@@ -25,7 +25,7 @@ export function greetingPeriod(date: Date): GreetingPeriod {
 const greetingOrder = (id: number) => Math.imul(id, 0x9e3779b1) >>> 0;
 
 export function selectGreeting(bank: Greeting[], date: string, period: GreetingPeriod, name: string) {
-  const options = bank.filter(greeting => greeting.period === period)
+  const options = bank.filter(greeting => greeting.period === period && (!name || greeting.named_text?.includes('{name}')))
     .sort((a, b) => greetingOrder(a.id) - greetingOrder(b.id));
   if (!options.length) return undefined;
   // Count calendar days in UTC after the caller determines the local date.

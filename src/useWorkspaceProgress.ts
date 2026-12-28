@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { applyProgressEvent, parseEvent, visibleProgress, type ProgressEvent } from './progress-events';
+import { applyProgressEvent, emptyProjection, parseEvent, visibleProgress, type ProgressEvent } from './progress-events';
 import {
-  cloudOutbox, guestImport, guestProjection, isProgressKey, read, readCloud, saveCloud,
-  write, writeCloudEvent, writeGuest,
+  cloudOutbox, guestProjection, isProgressKey, readCloud, saveCloud, writeCloudEvent, writeGuest,
 } from './progress-storage';
 import { supabase } from './supabase';
 
@@ -19,8 +18,7 @@ async function uploadProgress(userId: string, events: ProgressEvent[]) {
 export function useWorkspaceProgress(userId?: string) {
   const [cache, setCache] = useState(() => userId ? readCloud(userId) : null);
   const [status, setStatus] = useState<Status>('syncing');
-  const [guest, setGuest] = useState(guestProjection);
-  const [importDecided, setImportDecided] = useState(() => Boolean(userId && read(`lexify-import:${userId}`, false)));
+  const [guest, setGuest] = useState(userId ? emptyProjection : guestProjection);
   const active = useRef(true);
   const running = useRef(false);
   const requested = useRef(false);
@@ -79,9 +77,9 @@ export function useWorkspaceProgress(userId?: string) {
   useEffect(() => {
     active.current = true;
     const changed = (event: StorageEvent) => {
-      if (!isProgressKey(event.key)) return;
+      if (!isProgressKey(event.key, userId)) return;
       if (userId) setCache(readCloud(userId));
-      if (!userId || !importDecided) setGuest(guestProjection());
+      else setGuest(guestProjection());
     };
     const refresh = () => { if (!document.hidden) void sync(); };
     window.addEventListener('storage', changed);
@@ -98,7 +96,7 @@ export function useWorkspaceProgress(userId?: string) {
       document.removeEventListener('visibilitychange', refresh);
       window.clearInterval(timer);
     };
-  }, [sync, userId, importDecided]);
+  }, [sync, userId]);
 
   function dispatch(event: ProgressEvent) {
     if (userId) {
@@ -110,20 +108,6 @@ export function useWorkspaceProgress(userId?: string) {
     }
   }
 
-  function finishImport(importProgress: boolean) {
-    if (!userId) return;
-    if (importProgress) guestImport().forEach(event => writeCloudEvent(userId, event));
-    write(`lexify-import:${userId}`, true);
-    setImportDecided(true);
-    setCache(readCloud(userId));
-    void sync();
-  }
-
-  const localProgress = visibleProgress(guest);
-  const accountProjection = userId && cache ? cloudOutbox(userId, cache).reduce(applyProgressEvent, cache.projection) : null;
-  const progress = accountProjection ? visibleProgress(accountProjection) : localProgress;
-  return { progress, dailyAttempts: (accountProjection ?? guest).daily, dispatch, status, sync, finishImport,
-    offerImport: Boolean(userId && !importDecided && (['en', 'sv'] as const).some(language =>
-      localProgress[language].completed || Object.keys(localProgress[language].saved).length)),
-  };
+  const projection = userId && cache ? cloudOutbox(userId, cache).reduce(applyProgressEvent, cache.projection) : guest;
+  return { progress: visibleProgress(projection), dailyAttempts: projection.daily, dispatch, status, sync };
 }
