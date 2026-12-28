@@ -4,7 +4,8 @@ import { emptyProgress, recordAttempt, type LanguageProgress, type Progress, typ
 // Guest and account event logs still contain attempts from retired modes.
 const retiredModes = ['elevate', 'simplify', 'articulate', 'vocabulary', 'recall'] as const;
 const storedModes = [...modes.map(mode => mode.id), ...retiredModes];
-type Challenge = { date: string; question: number };
+export const dailyResponseLimit = 500;
+type Challenge = { date: string; question: number; response?: string };
 type Attempt = {
   type: 'attempt'; mode: Mode | typeof retiredModes[number]; exercise: string; date: string;
   correct?: boolean;
@@ -15,10 +16,11 @@ type Attempt = {
 type Action = Attempt | { type: 'word'; word: string; review: Review | null }
   | { type: 'schedule'; words: string[]; today: string } | { type: 'legacy'; progress: LanguageProgress };
 export type ProgressEvent = Action & { id: string; language: Language; at: number };
+export type DailyAttempts = Partial<Record<string, Attempt & { challenge: Challenge }>>;
 type Projection = {
   legacy: Progress;
   practice: Progress;
-  daily: Record<Language, Record<string, Attempt & { challenge: Challenge }>>;
+  daily: Record<Language, DailyAttempts>;
   words: Record<Language, Record<string, Review | null>>;
 };
 
@@ -111,7 +113,7 @@ export function visibleProgress(projection: Projection): Progress {
     for (const [key, count] of Object.entries(practice.byMode)) byMode[key] = (byMode[key] ?? 0) + count;
     let completed = base.completed + practice.completed;
     for (const attempt of Object.values(projection.daily[language])) {
-      if ((base.challenges[attempt.challenge.date] ?? 0) >= attempt.challenge.question) {
+      if (attempt && (base.challenges[attempt.challenge.date] ?? 0) >= attempt.challenge.question) {
         completed--;
         byMode[attempt.mode]--;
         byMode[`day:${attempt.date}`]--;
@@ -172,6 +174,7 @@ export function parseEvent(value: unknown): ProgressEvent | null {
   const review = object(event.review);
   if (dateString(challenge.date) && integer(challenge.question) && challenge.question > 0 && challenge.question <= 5) {
     attempt.challenge = { date: challenge.date, question: challenge.question };
+    if (typeof challenge.response === 'string') attempt.challenge.response = challenge.response.trim().slice(0, dailyResponseLimit);
   }
   if (safeString(quiz.level) && integer(quiz.score)) {
     const level = quiz.level;

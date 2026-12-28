@@ -8,7 +8,8 @@ export type PracticeItem = {
   id: string;
   prompt: string;
   answer: string;
-  note: string;
+  example: string;
+  note?: string;
 } & ({ mode: 'reverse'; choices?: never } | { mode: 'quiz' | 'fill'; choices: string[] });
 
 function shuffle<T>(items: readonly T[], random = Math.random) {
@@ -18,10 +19,6 @@ function shuffle<T>(items: readonly T[], random = Math.random) {
     [shuffled[index], shuffled[other]] = [shuffled[other], shuffled[index]];
   }
   return shuffled;
-}
-
-function exampleNote(word: Word, language: Language) {
-  return language === 'sv' ? `Exempel: ${word.example}` : `Example: ${word.example}`;
 }
 
 const overlappingWords = [
@@ -46,13 +43,13 @@ function options(word: Word, bank: Word[], field: 'term' | 'definition', random:
   return shuffle([word[field], ...shuffle(alternatives, random).slice(0, 3)], random);
 }
 
-function quizItem(word: Word, language: Language, bank: Word[], random = Math.random): PracticeItem {
+function quizItem(word: Word, bank: Word[], random = Math.random): PracticeItem {
   return {
     id: word.id,
     mode: 'quiz',
     prompt: word.term,
     answer: word.definition,
-    note: exampleNote(word, language),
+    example: word.example,
     choices: options(word, bank, 'definition', random),
   };
 }
@@ -63,6 +60,7 @@ function fillItem(word: Word, sentence: string, bank: Word[], random: () => numb
     mode: 'fill',
     prompt: sentence,
     answer: word.term,
+    example: word.example,
     note: word.definition,
     choices: options(word, bank, 'term', random),
   };
@@ -72,18 +70,18 @@ export function quizItems(language: Language, ids: string[], progress?: Language
   const allowed = new Set(ids);
   const candidates = shuffle(bank.words.filter(word => allowed.has(word.id)));
   if (progress) candidates.sort((a, b) => (progress.seen[`quiz:${a.id}`] ?? 0) - (progress.seen[`quiz:${b.id}`] ?? 0));
-  return shuffle(candidates.slice(0, size)).map(word => quizItem(word, language, bank.words));
+  return shuffle(candidates.slice(0, size)).map(word => quizItem(word, bank.words));
 }
 
-function reverseItem(word: Word, language: Language): PracticeItem {
-  return { id: word.id, mode: 'reverse', prompt: word.definition, answer: word.term, note: exampleNote(word, language) };
+function reverseItem(word: Word): PracticeItem {
+  return { id: word.id, mode: 'reverse', prompt: word.definition, answer: word.term, example: word.example };
 }
 
 function dailyPool(mode: Mode, language: Language, random: () => number): PracticeItem[] {
   // Daily progress stores a question index. Keep its original candidates stable across releases.
   const bank = dailyWordBanks[language];
-  if (mode === 'quiz') return bank.map(word => quizItem(word, language, bank, random));
-  if (mode === 'reverse') return bank.map(word => reverseItem(word, language));
+  if (mode === 'quiz') return bank.map(word => quizItem(word, bank, random));
+  if (mode === 'reverse') return bank.map(reverseItem);
   const words = new Map(bank.map(word => [word.id, word]));
   return dailyContexts[language].map(([id, sentence]) => fillItem(words.get(id)!, sentence, bank, random));
 }
@@ -95,7 +93,7 @@ export function weakWordItems(language: Language, progress: LanguageProgress, to
     .sort((a, b) => Number(isDue(b)) - Number(isDue(a))
       || (isDue(a) && isDue(b) ? progress.saved[a.id].due.localeCompare(progress.saved[b.id].due) : 0)
       || misses(b) - misses(a))
-    .slice(0, 5).map(word => reverseItem(word, language));
+    .slice(0, 5).map(reverseItem);
 }
 
 export function practiceItems(mode: Exclude<Mode, 'quiz'>, language: Language, wordIds: string[], progress: LanguageProgress, today: string, bank = bundledPracticeBanks[language], size: RoundSize = defaultRoundSize) {
@@ -122,7 +120,8 @@ export function practiceItems(mode: Exclude<Mode, 'quiz'>, language: Language, w
       if (contrast && sentence === contrast[1]) {
         const terms = contrast[2].map(id => words.get(id)?.term);
         if (terms.every(term => term !== undefined) && new Set([word.term, ...terms]).size === 4) {
-          return { id: word.id, mode: 'fill', prompt: sentence, answer: word.term, note: contrast[3], choices: shuffle([word.term, ...terms]) };
+          return { id: word.id, mode: 'fill', prompt: sentence, answer: word.term, example: word.example,
+            note: contrast[3], choices: shuffle([word.term, ...terms]) };
         }
       }
       return fillItem(word, sentence, bank.words, Math.random);
@@ -132,7 +131,7 @@ export function practiceItems(mode: Exclude<Mode, 'quiz'>, language: Language, w
   const isDue = (word: Word) => progress.saved[word.id]?.due <= today;
   const due = candidates.filter(isDue)
     .sort((a, b) => progress.saved[a.id].due.localeCompare(progress.saved[b.id].due));
-  return [...due, ...candidates.filter(word => !isDue(word))].slice(0, size).map(word => reverseItem(word, language));
+  return [...due, ...candidates.filter(word => !isDue(word))].slice(0, size).map(reverseItem);
 }
 
 const dailyModes: Mode[] = ['quiz', 'fill', 'reverse', 'quiz', 'fill'];

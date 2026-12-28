@@ -3,6 +3,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
 
 const cacheDir = await mkdtemp(join(tmpdir(), 'lexify-test-vite-'));
@@ -18,6 +20,9 @@ after(async () => {
   await rm(cacheDir, { recursive: true, force: true });
 });
 const { applyProgressEvent, emptyProjection, newEvent, parseEvent, visibleProgress } = await server.ssrLoadModule('/src/progress-events.ts');
+const { DailyChallengeResult } = await server.ssrLoadModule('/src/DailyChallengeResult.tsx');
+const { WordOfTheDay } = await server.ssrLoadModule('/src/WordOfTheDay.tsx');
+const { greetingPeriod, selectGreeting } = await server.ssrLoadModule('/src/greetings.ts');
 const { emptyProgress, recordAttempt, reviewAnswer } = await server.ssrLoadModule('/src/progress.ts');
 const { dailyItems, matchesWord, practiceItems, quizItems, weakWordItems } = await server.ssrLoadModule('/src/practice.ts');
 const { contrasts } = await server.ssrLoadModule('/src/additional-words.ts');
@@ -36,6 +41,37 @@ globalThis.localStorage = {
 const date = '2026-12-13';
 const attempt = { type: 'attempt', mode: 'quiz', exercise: 'nuance', date };
 const fold = events => visibleProgress(events.reduce(applyProgressEvent, emptyProjection()));
+
+test('rotates a single word of the day and includes examples in each daily exercise mode', () => {
+  for (const language of ['en', 'sv']) {
+    const render = day => renderToStaticMarkup(createElement(WordOfTheDay, { language, date: day }));
+    const dailyWord = render(date);
+    const term = html => html.match(/<p class="daily-word-term">([^<]+)<\/p>/)?.[1];
+    assert.ok(term(dailyWord));
+    assert.equal(dailyWord, render(date));
+    assert.notEqual(term(dailyWord), term(render('2026-12-14')));
+    assert.doesNotMatch(dailyWord, /<details|<button/);
+    assert.match(dailyWord, /class="daily-word-details"><p>[^<]+<\/p>/);
+    assert.match(dailyWord, language === 'sv' ? /Exempel/ : /Example/);
+    for (const item of dailyItems(language, date)) {
+      assert.ok(item.example.trim(), `${language} ${item.mode} should have an example`);
+    }
+  }
+});
+
+test('rotates through each daily greeting before repeating and supports optional names', () => {
+  const bank = Array.from({ length: 24 }, (_, index) => ({
+    id: index + 1, period: 'morning', text: `Greeting ${index}`, named_text: `Greeting ${index}, {name}!`,
+  }));
+  const days = bank.map((_, index) => `2026-03-${String(index + 1).padStart(2, '0')}`);
+  const rotation = days.map(day => selectGreeting(bank, day, 'morning', ''));
+  assert.equal(new Set(rotation).size, bank.length);
+  assert.equal(selectGreeting(bank, '2026-03-25', 'morning', ''), rotation[0]);
+  assert.equal(selectGreeting([...bank].reverse(), days[0], 'morning', 'A$&'), `${rotation[0]}, A$&!`);
+  assert.equal(selectGreeting(bank, days[0], 'night', ''), undefined);
+  assert.deepEqual([4, 5, 10, 11, 17, 18, 22, 23].map(hour => greetingPeriod(new Date(2026, 2, 1, hour))),
+    ['night', 'morning', 'morning', 'day', 'day', 'evening', 'evening', 'night']);
+});
 
 test('merges attempts and retains each language’s best score', () => {
   const result = fold([
@@ -72,6 +108,59 @@ test('counts a daily question once across retries and legacy imports', () => {
   assert.equal(result.completed, 2);
   assert.equal(result.byMode[`day:${date}`], 2);
   assert.equal(result.challenges[date], 2);
+});
+
+test('shows saved daily answers after reopening and handles older results without answers', () => {
+  storage.clear();
+  const language = 'sv';
+  const items = dailyItems(language, date);
+  assert.equal(items.length, 5);
+  for (const [index, item] of items.entries()) {
+    const question = index + 1;
+    const event = newEvent(language, {
+      ...attempt, mode: item.mode, exercise: item.id, correct: index !== 0,
+      challenge: { date, question, response: index === 0 ? 'mitt svar, åäö!' : item.answer },
+    }, `daily:${language}:${date}:${question}`);
+    writeGuest(event);
+  }
+  const props = { items, language, date };
+  const attempts = guestProjection().daily[language];
+  const result = renderToStaticMarkup(createElement(DailyChallengeResult, { ...props, attempts }));
+  assert.match(result, /Du fick 4 av 5 rätt/);
+  assert.match(result, /<details /);
+  assert.match(result, /Visa facit/);
+  assert.match(result, /mitt svar, åäö!/);
+  assert.equal((result.match(/<li data-correct="true">/g) ?? []).length, 4);
+  assert.equal((result.match(/<li data-correct="false">/g) ?? []).length, 1);
+  assert.ok(result.indexOf('Bonusfråga · Dagens ord') > result.indexOf('</details>'));
+  const overviewWord = renderToStaticMarkup(createElement(WordOfTheDay, { language, date }));
+  const definition = overviewWord.match(/class="daily-word-details"><p>([^<]+)<\/p>/)?.[1];
+  assert.ok(definition);
+  assert.ok(result.includes(`<p id="daily-word-bonus-definition">${definition}</p>`));
+
+  const firstKey = `${date}:1`;
+  const first = attempts[firstKey];
+  const legacyAttempts = { ...attempts, [firstKey]: { ...first, challenge: { date, question: 1 } } };
+  const legacy = renderToStaticMarkup(createElement(DailyChallengeResult, { ...props, attempts: legacyAttempts }));
+  assert.match(legacy, /Du fick 4 av 5 rätt/);
+  assert.match(legacy, /Svaret saknas/);
+
+  const correctLegacyAttempts = Object.fromEntries(Object.entries(attempts).map(([key, event]) => [
+    key, { ...event, correct: true, challenge: { date, question: event.challenge.question } },
+  ]));
+  const correctLegacy = renderToStaticMarkup(createElement(DailyChallengeResult, { ...props, attempts: correctLegacyAttempts }));
+  assert.match(correctLegacy, /Du fick 5 av 5 rätt/);
+  assert.doesNotMatch(correctLegacy, /Svaret saknas/);
+  for (const item of items) {
+    assert.ok(correctLegacy.includes(`<dt>Ditt svar</dt><dd>${item.answer}</dd>`));
+  }
+
+  const missing = renderToStaticMarkup(createElement(DailyChallengeResult, { ...props, attempts: {} }));
+  assert.match(missing, /Resultatet saknas/);
+  assert.doesNotMatch(missing, /0 av 5 rätt/);
+  assert.doesNotMatch(missing, /data-correct=/);
+  assert.match(missing, /Rätt svar/);
+  storage.clear();
 });
 
 test('an old review or guest import cannot undo an account word removal', () => {

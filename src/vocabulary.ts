@@ -56,3 +56,10 @@ export const bundledPracticeBanks = {
   en: bankFromRows(bundledVocabulary('en'), 'en'),
   sv: bankFromRows(bundledVocabulary('sv'), 'sv'),
 };
+
+export function wordForDate(language: Language, date: string) {
+  // Use the same bank order after reloads, regardless of when the remote bank arrives.
+  const words = bundledPracticeBanks[language].words;
+  const day = Date.parse(date) / 86_400_000;
+  return words.at(day % words.length) ?? words[0];
+}

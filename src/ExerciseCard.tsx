@@ -13,7 +13,7 @@ type Props = {
   saved: boolean;
   onSave: (id: string) => void;
   onEnd: () => void;
-  onAdvance: (correct: boolean) => void;
+  onAdvance: (correct: boolean, response: string) => void;
 };
 
 export function ExerciseCard({ item, language, instruction, label, index, total, saved, onSave, onEnd, onAdvance }: Props) {
@@ -55,10 +55,11 @@ export function ExerciseCard({ item, language, instruction, label, index, total,
       </div>}
     </>}
     <div role="status">
-      {revealed && <div className="example">
-        <p className="eyebrow">{correct ? copy.correct : copy.incorrect}</p>
+      {revealed && <div className="example" data-correct={answer.trim() ? correct : undefined}>
+        <p className="eyebrow">{correct ? copy.correct : answer.trim() ? copy.incorrect : copy.shownAnswer}</p>
         <h3 lang={language}>{item.answer}</h3>
-        <p lang={language}>{item.note}</p>
+        {item.note && <p lang={language}>{item.note}</p>}
+        <p lang={language}><strong>{copy.example}</strong> {item.example}</p>
       </div>}
     </div>
     <div className="exercise-actions">
@@ -71,7 +72,7 @@ export function ExerciseCard({ item, language, instruction, label, index, total,
       </>}
       {revealed && <>
         <button className="secondary small" onClick={() => onSave(item.id)}>{saved ? copy.removeSavedWord : copy.saveWord}</button>
-        <button className="primary" onClick={() => onAdvance(correct)}>{last ? copy.seeResults : copy.nextQuestion} →</button>
+        <button className="primary" onClick={() => onAdvance(correct, answer)}>{last ? copy.seeResults : copy.nextQuestion} →</button>
       </>}
     </div>
   </section>;

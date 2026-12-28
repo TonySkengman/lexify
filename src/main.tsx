@@ -2,14 +2,18 @@ import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { User } from '@supabase/supabase-js';
 import { Account } from './Account';
+import { DailyChallengeResult } from './DailyChallengeResult';
 import { defaultRoundSize, modes, quizScoreKey, roundSizes, type DifficultyLevel, type Language, type Mode, type RoundSize } from './content';
 import { ExerciseCard } from './ExerciseCard';
+import { displayName, greetingPeriod } from './greetings';
+import { OverviewGreeting } from './OverviewGreeting';
 import { dailyGoal, dailyItems, practiceItems, quizItems, weakWordItems, type PracticeItem } from './practice';
 import { dateKey, reviewAnswer, streak } from './progress';
-import { newEvent } from './progress-events';
+import { dailyResponseLimit, newEvent } from './progress-events';
 import { supabase } from './supabase';
 import { translations } from './translations';
 import { useVocabulary } from './useVocabulary';
+import { WordOfTheDay } from './WordOfTheDay';
 import { useWorkspaceProgress } from './useWorkspaceProgress';
 import './styles.css';
 
@@ -51,10 +55,11 @@ function App() {
 }
 
 function Workspace({ user, language, onLanguageChange }: { user: User | null; language: Language; onLanguageChange: (language: Language) => void }) {
-  const { progress: allProgress, dispatch, status, sync, offerImport, finishImport } = useWorkspaceProgress(user?.id);
+  const { progress: allProgress, dailyAttempts, dispatch, status, sync, offerImport, finishImport } = useWorkspaceProgress(user?.id);
   const bank = useVocabulary(language);
   const [dark, setDark] = useState(() => preference('lexify-theme') === 'dark');
   const [view, setView] = useState<View>('home');
+  const [hasReturnedToOverview, setHasReturnedToOverview] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
   const [selectedRoundSizes, setSelectedRoundSizes] = useState<Record<Mode, RoundSize>>({
     quiz: defaultRoundSize,
@@ -62,6 +67,7 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
     reverse: defaultRoundSize,
   });
   const [today, setToday] = useState(dateKey);
+  const [period, setPeriod] = useState(() => greetingPeriod(new Date()));
   const [search, setSearch] = useState('');
   useEffect(() => { window.scrollTo(0, 0); }, [view]);
   useEffect(() => {
@@ -69,7 +75,11 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
     remember('lexify-theme', dark ? 'dark' : 'light');
   }, [dark]);
   useEffect(() => {
-    const refresh = () => setToday(dateKey());
+    const refresh = () => {
+      const now = new Date();
+      setToday(dateKey(now));
+      setPeriod(greetingPeriod(now));
+    };
     const timer = window.setInterval(refresh, 15_000);
     window.addEventListener('focus', refresh);
     return () => { window.clearInterval(timer); window.removeEventListener('focus', refresh); };
@@ -82,9 +92,14 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
   const selectedRoundSize = activeMode ? selectedRoundSizes[activeMode.id] : defaultRoundSize;
   const saved = words.filter(word => progress.saved[word.id]);
   const due = saved.filter(word => progress.saved[word.id].due <= today);
+  const nextReview = due.length === 0 ? saved.map(word => progress.saved[word.id].due).sort()[0] : undefined;
+  const nextReviewDate = nextReview ? new Date(nextReview) : undefined;
+  const modeCounts = modes.map(mode => ({ id: mode.id, count: progress.byMode[mode.id] ?? 0 }));
+  const earlierExercises = progress.completed - modeCounts.reduce((total, mode) => total + mode.count, 0);
   const weakItems = weakWordItems(language, progress, today, bank);
   const todayCount = progress.byMode[`day:${today}`] ?? 0;
   const dailyCompleted = Math.min(dailyGoal, progress.challenges[today] ?? 0);
+  const dailyFinished = dailyCompleted === dailyGoal;
   const pageTitles = {
     home: copy.overview, collection: copy.vocabulary, daily: copy.dailyChallenge, weak: copy.weakPractice, account: copy.accountPage,
     quiz: copy.modes.quiz.name, fill: copy.modes.fill.name, reverse: copy.modes.reverse.name,
@@ -96,6 +111,7 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
   const missedDue = missedWords.every(word => progress.saved[word.id]?.due <= today);
 
   function navigate(next: View) {
+    if (next === 'home' && view !== 'home') setHasReturnedToOverview(true);
     setView(next);
     setSearch('');
     setSession(null);
@@ -151,7 +167,7 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
     dispatch(newEvent(language, { type: 'schedule', words: missedWords.map(word => word.id), today: dateKey() }));
   }
 
-  function advance(correct: boolean) {
+  function advance(correct: boolean, response: string) {
     if (!session || !item) return;
     const now = new Date();
     const date = dateKey(now);
@@ -159,7 +175,9 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
     if (next.kind === 'quiz' && !correct) next.missed = [...next.missed, item.id];
 
     const review = item.mode === 'reverse' ? reviewAnswer(progress.saved[item.id], correct, now) : undefined;
-    const challenge = next.kind === 'daily' ? { date: next.date, question: next.index } : undefined;
+    const challenge = next.kind === 'daily'
+      ? { date: next.date, question: next.index, response: response.trim().slice(0, dailyResponseLimit) }
+      : undefined;
     const eventId = challenge ? `daily:${language}:${challenge.date}:${challenge.question}` : undefined;
     if (!challenge || (progress.challenges[challenge.date] ?? 0) < challenge.question) {
       dispatch(newEvent(language, {
@@ -174,26 +192,38 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
   }
 
   const visibleWords = saved.filter(word => `${word.term} ${word.definition}`.toLocaleLowerCase(language).includes(search.trim().toLocaleLowerCase(language)));
-  const dailyAction = dailyCompleted === dailyGoal ? copy.viewChallenge : dailyCompleted ? copy.continueChallenge : copy.startChallenge;
+  const dailyAction = dailyFinished ? copy.viewDailyResult : dailyCompleted ? copy.continueChallenge : copy.startChallenge;
   return <div className="app-shell">
     <aside className="sidebar">
       <button className="brand" onClick={() => navigate('home')}><span className="brand-mark">L<span>.</span></span><span>Lexify<small>{copy.tagline}</small></span></button>
       <nav aria-label={copy.mainNavigation}>
         <div className="nav-caption">{copy.workspace}</div>
         <button className={view === 'home' ? 'nav active' : 'nav'} onClick={() => navigate('home')}><span aria-hidden="true">⌂</span>{copy.overview}</button>
-        <button className={view === 'daily' ? 'nav active' : 'nav'} onClick={startDaily}><span aria-hidden="true">✦</span>{copy.dailyChallenge}</button>
+        <button className={view === 'daily' ? 'nav active' : 'nav'} onClick={startDaily} aria-description={dailyFinished ? copy.dailyFinished : undefined}>
+          <span aria-hidden="true">✦</span>{copy.dailyChallenge}
+          {dailyFinished && <span className="nav-check" aria-hidden="true">✓</span>}
+        </button>
         <button className={view === 'collection' ? 'nav active' : 'nav'} onClick={() => navigate('collection')}><span aria-hidden="true">▤</span>{copy.vocabulary} <small>{saved.length}</small></button>
         <div className="nav-caption training-caption">{copy.training}</div>
-        {modes.map(mode => <button key={mode.id} className={view === mode.id ? 'nav active' : 'nav'} onClick={() => navigate(mode.id)}>
-          <span aria-hidden="true">{mode.icon}</span>{copy.modes[mode.id].name}{mode.id === 'reverse' && due.length > 0 && <small>{due.length}</small>}
+        {modes.map(mode => <button key={mode.id} className={view === mode.id ? 'nav active' : 'nav'} data-mode={mode.id}
+          aria-current={view === mode.id ? 'page' : undefined} onClick={() => navigate(mode.id)}>
+          <span className="nav-mode-icon" aria-hidden="true">{mode.icon}</span>{copy.modes[mode.id].name}{mode.id === 'reverse' && due.length > 0 && <small>{due.length}</small>}
         </button>)}
       </nav>
       <div className="sidebar-bottom">
         <button className="theme-toggle" onClick={() => setDark(!dark)}>{dark ? `☀ ${copy.lightMode}` : `☾ ${copy.darkMode}`}</button>
-        <div className="guest"><span className="avatar" aria-hidden="true">{user?.email?.[0]?.toUpperCase() ?? 'G'}</span><div>
-          <b>{user ? copy.accountWorkspace : copy.guestWorkspace}</b>
-          <small>{user ? copy.syncStatus[status] : copy.guestProgress}</small>
-        </div></div>
+        <div className="guest">
+          {user ? <>
+            <span className="avatar" aria-hidden="true">{user.email?.[0]?.toUpperCase() ?? 'G'}</span>
+            <div><b>{copy.accountWorkspace}</b><small>{copy.syncStatus[status]}</small></div>
+          </> : <button type="button" className="guest-sign-in" onClick={() => navigate('account')}>
+            <span className="avatar" aria-hidden="true">G</span>
+            <span>
+              <span className="guest-sign-in-label">{copy.account.signIn} <span aria-hidden="true">→</span></span>
+              <small>{copy.guestWorkspace} · {copy.guestProgress}</small>
+            </span>
+          </button>}
+        </div>
       </div>
     </aside>
     <main>
@@ -208,6 +238,42 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
         </div>
       </header>
       <div className="content">
+        {view !== 'home' && <button type="button" className="overview-back" onClick={() => navigate('home')}>
+          <span aria-hidden="true">←</span> {copy.overview}
+        </button>}
+        {view === 'home' && <div className={hasReturnedToOverview ? 'overview-greeting-entrance' : undefined}>
+          <OverviewGreeting key={language} language={language} today={today} period={period}
+            name={displayName(user?.user_metadata.display_name)} />
+        </div>}
+        {view === 'home' && <>
+          <div className="overview-grid overview-daily">
+            <WordOfTheDay language={language} date={today} />
+            <section className="daily-card daily-challenge" data-complete={dailyFinished} aria-labelledby="daily-challenge-heading">
+              <div className="daily-challenge-heading">
+                <span className="daily-challenge-icon" aria-hidden="true">{dailyFinished ? '✓' : '↯'}</span>
+                <div>
+                  <h2 id="daily-challenge-heading">{copy.dailyChallenge}</h2>
+                  <p>
+                    {dailyFinished ? copy.dailyFinished : dailyCompleted ? copy.dailyProgress(dailyCompleted, dailyGoal) : copy.dailyDescription}
+                  </p>
+                </div>
+              </div>
+              <button className="primary daily-challenge-action" onClick={startDaily}>
+                {dailyAction}<span aria-hidden="true">→</span>
+              </button>
+            </section>
+          </div>
+          <section className="training-section" aria-label={copy.trainingModes}>
+            <div className="overview-grid">{modes.map(mode => <button className="mode-card" key={mode.id} data-mode={mode.id} onClick={() => navigate(mode.id)}>
+              <span className="mode-top"><span className="mode-icon" aria-hidden="true">{mode.icon}</span><span className="mode-arrow" aria-hidden="true">→</span></span>
+              <span className="mode-copy">
+                <span className="mode-title">{copy.modes[mode.id].name}</span>
+                <span className="mode-description">{copy.modes[mode.id].description}</span>
+                {mode.id === 'reverse' && due.length > 0 && <small>{copy.wordsDue(due.length)}</small>}
+              </span>
+            </button>)}</div>
+          </section>
+        </>}
         {offerImport && (view === 'home' || view === 'account') && <section className="daily-card">
           <div><h2>{copy.importHeading}</h2><p>{copy.importDescription}</p></div>
           <div className="account-actions">
@@ -219,41 +285,58 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
           <div className="page-heading"><h1>{pageTitle}</h1></div>
           <Account user={user} language={language} status={status} onSync={() => { void sync(); }} />
         </>}
-        {view === 'home' && <>
-          <section className="stats" aria-label={copy.progress}>
-            <div className="stat"><div>{copy.exercisesCompleted}</div><strong>{progress.completed}</strong><small>{copy.acrossModes}</small></div>
-            <div className="stat"><div>{copy.wordsCollected}</div><strong>{saved.length}</strong><small>{copy.personalVocabulary}</small></div>
-            <div className="stat"><div>{copy.readyToReview}</div><strong>{due.length}</strong><small>{copy.wordsDueToday}</small></div>
-            <div className="stat"><div>{copy.dailyGoal}</div><strong>{todayCount}<em> / {dailyGoal}</em></strong><div className="meter"><div style={{ width: `${Math.min(100, todayCount / dailyGoal * 100)}%` }} /></div></div>
-          </section>
-          <section className="daily-card daily-challenge" aria-labelledby="daily-challenge-heading">
-            <div className="daily-challenge-heading">
-              <span className="daily-challenge-icon" aria-hidden="true">{dailyCompleted === dailyGoal ? '✓' : '↯'}</span>
-              <div>
-                <h2 id="daily-challenge-heading">{copy.dailyChallenge}</h2>
-                <p>{dailyCompleted === dailyGoal ? copy.dailyFinished : dailyCompleted ? copy.dailyProgress(dailyCompleted, dailyGoal) : copy.dailyDescription}</p>
-              </div>
+        {view === 'home' && <section className="overview-progress" aria-labelledby="overview-progress-heading">
+          <h2 id="overview-progress-heading">{copy.progress}</h2>
+          <dl className="overview-progress-stats">
+            <div>
+              <dt>{copy.exercisesCompleted}</dt>
+              <dd>
+                <strong>{progress.completed}</strong>
+                <ul className="overview-mode-counts">
+                  {modeCounts.map(({ id, count }) => <li key={id} data-mode={id}>
+                    <span>{copy.modes[id].name}</span><b>{count}</b>
+                  </li>)}
+                  {earlierExercises > 0 && <li><span>{copy.earlierExercises}</span><b>{earlierExercises}</b></li>}
+                </ul>
+              </dd>
             </div>
-            <button className="primary daily-challenge-action" onClick={startDaily}>
-              {dailyAction}<span aria-hidden="true">→</span>
+            <div>
+              <dt>{copy.wordsCollected}</dt>
+              <dd>
+                <strong>{saved.length}</strong>
+                {saved.length > 0 ? <>
+                  <p>{saved.slice(0, 3).map(word => word.term).join(' · ')}</p>
+                  <button type="button" className="text-button overview-stat-link" onClick={() => navigate('collection')}>
+                    {copy.viewSavedWords}<span aria-hidden="true"> →</span>
+                  </button>
+                </> : <p>{copy.saveWordsHint}</p>}
+              </dd>
+            </div>
+            <div>
+              <dt>{copy.readyToReview}</dt>
+              <dd>
+                <strong>{due.length}</strong>
+                <p>{due.length > 0 ? due.slice(0, 3).map(word => word.term).join(' · ')
+                  : nextReviewDate && Number.isFinite(nextReviewDate.getTime())
+                  ? copy.nextReview(nextReviewDate.toLocaleDateString(language, { day: 'numeric', month: 'short', timeZone: 'UTC' }))
+                  : copy.noReviewsDue}</p>
+              </dd>
+            </div>
+            <div>
+              <dt>{copy.dailyGoal}</dt>
+              <dd><strong>{todayCount}<small> / {dailyGoal}</small></strong>
+                <div className="meter" aria-hidden="true"><div style={{ width: `${Math.min(100, todayCount / dailyGoal * 100)}%` }} /></div>
+                <p>{todayCount >= dailyGoal ? copy.dailyGoalReached : copy.dailyGoalRemaining(dailyGoal - todayCount)}</p>
+              </dd>
+            </div>
+          </dl>
+          <section className="daily-card overview-review" aria-labelledby="overview-review-heading">
+            <div><h3 id="overview-review-heading">{copy.weakPractice}</h3><p>{weakItems.length ? copy.weakDescription : copy.weakEmpty}</p></div>
+            <button type="button" className="secondary" disabled={!weakItems.length} onClick={startWeakPractice}>
+              {copy.startWeakPractice}<span aria-hidden="true">→</span>
             </button>
           </section>
-          <section className="training-section" aria-labelledby="training-heading">
-            <h1 className="training-heading" id="training-heading">{copy.trainingModes}</h1>
-            <div className="mode-grid">{modes.map(mode => <button className="mode-card" key={mode.id} onClick={() => navigate(mode.id)}>
-              <span className="mode-top"><span className={`mode-icon ${mode.id}`} aria-hidden="true">{mode.icon}</span><span className="mode-arrow" aria-hidden="true">↗</span></span>
-              <span className="mode-copy">
-                <span className="mode-title">{copy.modes[mode.id].name}</span>
-                <span className="mode-description">{copy.modes[mode.id].description}</span>
-                <small>{mode.id === 'reverse' && due.length > 0 ? copy.wordsDue(due.length) : copy.modes[mode.id].tag}</small>
-              </span>
-            </button>)}</div>
-          </section>
-          <section className="daily-card" aria-labelledby="weak-practice-heading">
-            <div><h2 id="weak-practice-heading">{copy.weakPractice}</h2><p>{weakItems.length ? copy.weakDescription : copy.weakEmpty}</p></div>
-            {weakItems.length > 0 && <button className="secondary" onClick={startWeakPractice}>{copy.startWeakPractice}</button>}
-          </section>
-        </>}
+        </section>}
         {view === 'collection' && <>
           <div className="page-heading"><h1>{pageTitle}</h1><p>{copy.vocabularyDescription}</p></div>
           {saved.length ? <>
@@ -302,8 +385,10 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
         {session && done && <section className="exercise-card complete">
           <span className="mode-icon" aria-hidden="true">✓</span>
           <h2>{session.kind === 'quiz' ? session.retry ? copy.reviewComplete : copy.levelComplete(copy.levels[session.level.name]) : session.kind === 'daily' ? copy.dailyComplete : copy.sessionComplete}</h2>
-          <p>{session.kind === 'quiz' ? copy.quizResult(session.items.length - session.missed.length, session.items.length)
-            : session.kind === 'daily' ? copy.dailyResult : copy.sessionResult(session.items.length)}</p>
+          {session.kind === 'daily'
+            ? <DailyChallengeResult key={session.date} items={session.items} language={language} date={session.date} attempts={dailyAttempts[language]} />
+            : <p>{session.kind === 'quiz' ? copy.quizResult(session.items.length - session.missed.length, session.items.length)
+              : copy.sessionResult(session.items.length)}</p>}
           {missedWords.length > 0 && <div className="missed-words">
             <h3>{copy.revisitWords}</h3>
             <dl>{missedWords.map(word => <div key={word.id} lang={language}><dt>{word.term}</dt><dd>{word.definition}</dd></div>)}</dl>
@@ -312,11 +397,11 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
               <button className="secondary" disabled={missedDue} onClick={scheduleMissed}>{missedDue ? copy.scheduledInReverse : copy.scheduleInReverse}</button>
             </div>}
           </div>}
-          <div className="result-actions">
+          {session.kind !== 'daily' && <div className="result-actions">
             {session.kind === 'practice' && <button className="primary" onClick={() => startPractice(session.mode, session.level, session.roundSize)}>{copy.practiceAgain}</button>}
             {session.kind === 'quiz' && <button className="secondary" onClick={() => startQuiz(session.level, session.roundSize)}>{copy.replayLevel}</button>}
-            <button className="secondary" onClick={endSession}>{session.kind === 'daily' || session.kind === 'weak' ? copy.backToOverview : copy.chooseLevel}</button>
-          </div>
+            <button className="secondary" onClick={endSession}>{session.kind === 'weak' ? copy.backToOverview : copy.chooseLevel}</button>
+          </div>}
         </section>}
         {session && item && <ExerciseCard key={`${item.mode}:${item.id}:${session.index}`}
           item={item} language={language} index={session.index} total={session.items.length}

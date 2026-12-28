@@ -120,8 +120,9 @@ export function useWorkspaceProgress(userId?: string) {
   }
 
   const localProgress = visibleProgress(guest);
-  const progress = userId && cache ? visibleProgress(cloudOutbox(userId, cache).reduce(applyProgressEvent, cache.projection)) : localProgress;
-  return { progress, dispatch, status, sync, finishImport,
+  const accountProjection = userId && cache ? cloudOutbox(userId, cache).reduce(applyProgressEvent, cache.projection) : null;
+  const progress = accountProjection ? visibleProgress(accountProjection) : localProgress;
+  return { progress, dailyAttempts: (accountProjection ?? guest).daily, dispatch, status, sync, finishImport,
     offerImport: Boolean(userId && !importDecided && (['en', 'sv'] as const).some(language =>
       localProgress[language].completed || Object.keys(localProgress[language].saved).length)),
   };
