@@ -12,7 +12,7 @@ Build your English or Swedish vocabulary with short quizzes and spaced repetitio
 | **Fill in the Blank** | Pick the word that best fits a sentence. Questions on easily confused words explain the difference after you answer. | English, Swedish |
 | **Reverse Quiz** | Type the word that matches its definition, with an optional first-letter hint. Due words in your chosen difficulty come first. | English, Swedish |
 
-Choose **Intermediate**, **Advanced**, or **Expert**, and set each round to **5, 10, 15, or 20 questions**. All three training modes default to 10 questions. The shared vocabulary starts with 170 words per language. Practice prioritizes words you’ve seen least recently, with due reviews taking priority in Reverse Quiz. Fill in the Blank can draw a different sentence when a word has multiple prompts.
+Choose **Easy**, **Intermediate**, or **Advanced**, and set each round to **5, 10, 15, or 20 questions**. All three training modes default to 10 questions. The shared vocabulary starts with 170 words per language. Practice prioritizes words you’ve seen least recently, with due reviews taking priority in Reverse Quiz. Fill in the Blank can draw a different sentence when a word has multiple prompts.
 
 The **Daily Challenge** gives you five questions from the three modes each day. After a Word Quiz, you can retry missed words or schedule them for review in Reverse Quiz.
 
