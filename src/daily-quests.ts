@@ -62,16 +62,20 @@ export function newQuestRewards(language: Language, date: string, before: Langua
     current >= target && previous[index].current < target ? [{ key: `${date}:${index}`, title, xp }] : []);
 }
 
-export function earnedQuestXp(progress: Progress) {
-  let total = 0;
+export function questXpByDate(progress: Progress) {
+  const totals = new Map<string, number>();
   for (const languageProgress of Object.values(progress)) {
     const dates = new Set([...languageProgress.days, ...Object.keys(languageProgress.challenges)]);
     for (const date of dates) {
       if (date < rewardStartDate || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date))) continue;
       for (const quest of Object.values(questProgress(date, languageProgress))) {
-        if (quest.current >= quest.target) total += quest.xp;
+        if (quest.current >= quest.target) totals.set(date, (totals.get(date) ?? 0) + quest.xp);
       }
     }
   }
-  return total;
+  return totals;
+}
+
+export function earnedQuestXp(progress: Progress) {
+  return [...questXpByDate(progress).values()].reduce((total, xp) => total + xp, 0);
 }

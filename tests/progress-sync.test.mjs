@@ -21,18 +21,19 @@ after(async () => {
 });
 const { applyProgressEvent, emptyProjection, newEvent, parseEvent, visibleProgress } = await server.ssrLoadModule('/src/progress-events.ts');
 const { DailyChallengeResult } = await server.ssrLoadModule('/src/DailyChallengeResult.tsx');
+const { DailyWordBonus } = await server.ssrLoadModule('/src/DailyWordBonus.tsx');
 const { ExitExerciseDialog } = await server.ssrLoadModule('/src/ExitExerciseDialog.tsx');
 const { selectPronunciationVoice } = await server.ssrLoadModule('/src/usePronunciation.ts');
 const { dailyQuests, earnedQuestXp, newQuestRewards } = await server.ssrLoadModule('/src/daily-quests.ts');
-const { profileXp, xpLevel } = await server.ssrLoadModule('/src/profile-xp.ts');
+const { profileXp, profileXpByDate, xpHistory, xpLevel } = await server.ssrLoadModule('/src/profile-xp.ts');
 const { RoundResult } = await server.ssrLoadModule('/src/RoundResult.tsx');
-const { WordOfTheDay } = await server.ssrLoadModule('/src/WordOfTheDay.tsx');
+const { DailyWordQuest, WordOfTheDay } = await server.ssrLoadModule('/src/WordOfTheDay.tsx');
 const { greetingPeriod, selectGreeting } = await server.ssrLoadModule('/src/greetings.ts');
 const { dailyModeKey, emptyProgress, recordAttempt, reviewAnswer } = await server.ssrLoadModule('/src/progress.ts');
-const { dailyItems, matchesWord, practiceItems, quizItems, weakWordItems } = await server.ssrLoadModule('/src/practice.ts');
+const { dailyItems, dailyWordItem, matchesWord, practiceItems, quizItems, weakWordItems } = await server.ssrLoadModule('/src/practice.ts');
 const { contrasts } = await server.ssrLoadModule('/src/additional-words.ts');
 const { levelsByLanguage, wordBanks } = await server.ssrLoadModule('/src/practice-content.ts');
-const { bankFromRows, bundledVocabulary } = await server.ssrLoadModule('/src/vocabulary.ts');
+const { bankFromRows, bundledVocabulary, wordForDate } = await server.ssrLoadModule('/src/vocabulary.ts');
 const { roundSizes, quizScoreKey } = await server.ssrLoadModule('/src/content.ts');
 const {
   cloudOutbox, cloudOutboxGroups, guestProjection, readCloud, saveCloud, writeCloudEvent, writeCloudRound, writeGuest, writeGuestRound,
@@ -85,6 +86,72 @@ test('rotates a single word of the day and includes examples in each daily exerc
       assert.ok(item.example.trim(), `${language} ${item.mode} should have an example`);
     }
   }
+});
+
+test('formats the word of the day as a bonus question in each training mode', () => {
+  for (const language of ['en', 'sv']) {
+    for (let offset = 0; offset < bundledVocabulary(language).length; offset++) {
+      const day = new Date(Date.parse(date) + offset * 86_400_000).toISOString().slice(0, 10);
+      const word = wordForDate(language, day);
+      for (const mode of ['quiz', 'fill', 'reverse']) {
+        const item = dailyWordItem(mode, language, day);
+        assert.equal(item.mode, mode);
+        assert.equal(item.id, word.id);
+        assert.equal(item.answer, word.term);
+        assert.equal(item.example, word.example);
+        assert.equal(mode === 'fill' ? item.prompt.split('___').length : item.prompt, mode === 'fill' ? 2 : word.definition);
+        if (mode === 'reverse') assert.equal(item.choices, undefined);
+        else {
+          assert.equal(new Set(item.choices).size, 4);
+          assert.ok(item.choices.includes(word.term));
+        }
+      }
+    }
+
+    for (const mode of ['quiz', 'fill', 'reverse']) {
+      const item = dailyWordItem(mode, language, date);
+      const html = renderToStaticMarkup(createElement(DailyWordBonus, { language, item }));
+      assert.match(html, language === 'sv' ? /Bonusfråga · Dagens ord/ : /Bonus question · Word of the day/);
+      assert.equal(html.includes('<input'), mode === 'reverse');
+      assert.equal(html.includes('class="fill-gap"'), mode === 'fill');
+      assert.equal((html.match(/class="secondary quiz-choice"/g) ?? []).length, mode === 'reverse' ? 0 : 4);
+    }
+  }
+});
+
+test('remembers bonus answers once per date, language and mode without changing round scores', () => {
+  storage.clear();
+  const recordBonus = (language, bonusMode, day, correct) => newEvent(language, {
+    type: 'attempt', mode: 'daily-word-bonus', bonusMode, exercise: wordForDate(language, day).id, date: day, correct,
+  }, `daily-word-bonus:${language}:${day}:${bonusMode}`);
+  const first = recordBonus('en', 'quiz', date, false);
+  assert.equal(writeGuest(first), true);
+  assert.equal(writeGuest({ ...first, correct: true }), false);
+  writeGuest(recordBonus('en', 'fill', date, true));
+  writeGuest(recordBonus('sv', 'reverse', date, true));
+  writeGuest(recordBonus('en', 'quiz', '2026-12-14', true));
+  const saved = guestProjection();
+  assert.deepEqual(saved.bonuses, {
+    en: { [`${date}:quiz`]: 'incorrect', [`${date}:fill`]: 'correct', '2026-12-14:quiz': 'correct' },
+    sv: { [`${date}:reverse`]: 'correct' },
+  });
+  assert.deepEqual(visibleProgress(saved), emptyProgress());
+  assert.equal(profileXp(visibleProgress(saved), saved.bonuses), 15);
+  const duplicate = applyProgressEvent(saved, { ...first, correct: true });
+  assert.equal(profileXp(visibleProgress(duplicate), duplicate.bonuses), 15);
+  assert.equal(profileXp(emptyProgress(), { en: { [`${date}:quiz`]: true }, sv: {} }), 0);
+  const overview = renderToStaticMarkup(createElement(DailyWordQuest, { language: 'en', date, bonuses: saved.bonuses.en }));
+  assert.match(overview, /Word Quiz<\/span><span[^>]*>Done<\/span>/);
+  assert.match(overview, /Fill in the Blank<\/span><span[^>]*>Done · \+5 XP<\/span>/);
+  assert.match(overview, /Reverse Quiz<\/span><span[^>]*>Remaining<\/span>/);
+  const barSegments = /<span data-mode="([^"]+)" data-done="(true|false)"><\/span>/g;
+  assert.deepEqual([...overview.matchAll(barSegments)].map(match => match.slice(1)),
+    [['quiz', 'true'], ['fill', 'true'], ['reverse', 'false']]);
+  const reverseOnly = renderToStaticMarkup(createElement(DailyWordQuest, { language: 'sv', date, bonuses: saved.bonuses.sv }));
+  assert.deepEqual([...reverseOnly.matchAll(barSegments)].map(match => match.slice(1)),
+    [['quiz', 'false'], ['fill', 'false'], ['reverse', 'true']]);
+  assert.match(overview, /<span>2 \/ 3<\/span>/);
+  assert.equal(parseEvent({ ...first, bonusMode: 'daily' }), null);
 });
 
 test('rotates through each daily greeting before repeating and supports optional names', () => {
@@ -232,6 +299,34 @@ test('adds two XP per known correct answer and lists only newly completed quest 
   assert.deepEqual(xpLevel(100), { level: 2, levelXp: 0 });
 });
 
+test('attributes answer, quest and bonus XP to each day earned in every period', () => {
+  const today = '2026-12-29';
+  const yesterday = '2026-12-28';
+  const progress = fold([
+    ...Array.from({ length: 5 }, () => newEvent('sv', { ...attempt, date: today, correct: true })),
+    newEvent('en', { ...attempt, date: yesterday, correct: true }),
+  ]);
+  const bonuses = { en: { [`${today}:quiz`]: 'correct' }, sv: { [`${today}:fill`]: 'incorrect' } };
+  const totals = profileXpByDate(progress, bonuses);
+  assert.equal(totals.get(today), 35);
+  assert.equal(totals.get(yesterday), 2);
+  assert.equal(profileXp(progress, bonuses), 37);
+  const week = xpHistory(totals, today, 7);
+  assert.equal(week.length, 7);
+  assert.deepEqual(week[0], { date: '2026-12-23', xp: 0 });
+  assert.deepEqual(week.map(day => day.xp), [0, 0, 0, 0, 0, 2, 35]);
+  assert.equal(xpHistory(totals, today, 30).length, 30);
+  const quarter = xpHistory(totals, today, 90);
+  assert.equal(quarter.length, 90);
+  assert.deepEqual(quarter.at(-2), { date: yesterday, xp: 2 });
+  assert.deepEqual(quarter.at(-1), { date: today, xp: 35 });
+  const allTime = xpHistory(totals, today, 'all', ['2026-09-01', '2027-01-01']);
+  assert.deepEqual(allTime[0], { date: '2026-09-01', xp: 0 });
+  assert.deepEqual(allTime.at(-1), { date: today, xp: 35 });
+  assert.equal(allTime.reduce((sum, day) => sum + day.xp, 0), 37);
+  assert.deepEqual(xpHistory(new Map(), today, 'all'), [{ date: today, xp: 0 }]);
+});
+
 test('renders the round score, earned XP, bonuses, and level-up separately', () => {
   const props = { language: 'sv', total: 5, difficulty: 'Lätt', rewards: [], totalXp: 95 };
   const perfect = renderToStaticMarkup(createElement(RoundResult, {
@@ -273,11 +368,7 @@ test('shows saved daily answers after reopening and handles older results withou
   assert.match(result, /mitt svar, åäö!/);
   assert.equal((result.match(/<li data-correct="true">/g) ?? []).length, 4);
   assert.equal((result.match(/<li data-correct="false">/g) ?? []).length, 1);
-  assert.ok(result.indexOf('Bonusfråga · Dagens ord') > result.indexOf('</details>'));
-  const overviewWord = renderToStaticMarkup(createElement(WordOfTheDay, { language, date }));
-  const definition = overviewWord.match(/class="daily-word-details"><p>([^<]+)<\/p>/)?.[1];
-  assert.ok(definition);
-  assert.ok(result.includes(`<p id="daily-word-bonus-definition">${definition}</p>`));
+  assert.doesNotMatch(result, /Bonusfråga · Dagens ord/);
 
   const firstKey = `${date}:1`;
   const first = attempts[firstKey];

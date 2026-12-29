@@ -2,15 +2,18 @@ import { defaultRoundSize, type Language, type Mode, type RoundSize, type Word }
 import { contrasts } from './additional-words';
 import { dailyContexts, dailyWordBanks } from './practice-content';
 import type { LanguageProgress } from './progress';
-import { bundledPracticeBanks } from './vocabulary';
+import { bundledPracticeBanks, wordForDate } from './vocabulary';
 
 export type PracticeItem = {
   id: string;
   prompt: string;
   answer: string;
   example: string;
-  note?: string;
-} & ({ mode: 'reverse'; choices?: never } | { mode: 'quiz' | 'fill'; choices: string[] });
+} & (
+  { mode: 'reverse'; choices?: never }
+  | { mode: 'quiz'; choices: string[] }
+  | { mode: 'fill'; choices: string[]; definition: string; note?: string }
+);
 
 function shuffle<T>(items: readonly T[], random = Math.random) {
   const shuffled = [...items];
@@ -61,7 +64,7 @@ function fillItem(word: Word, sentence: string, bank: Word[], random: () => numb
     prompt: sentence,
     answer: word.term,
     example: word.example,
-    note: word.definition,
+    definition: word.definition,
     choices: options(word, bank, 'term', random),
   };
 }
@@ -75,6 +78,24 @@ export function quizItems(language: Language, ids: string[], progress?: Language
 
 function reverseItem(word: Word): PracticeItem {
   return { id: word.id, mode: 'reverse', prompt: word.definition, answer: word.term, example: word.example };
+}
+
+export function dailyWordItem(mode: Mode, language: Language, date: string): PracticeItem | undefined {
+  const word = wordForDate(language, date);
+  if (!word) return;
+  if (mode === 'reverse') return reverseItem(word);
+
+  const bank = bundledPracticeBanks[language];
+  if (mode === 'quiz') {
+    return {
+      ...reverseItem(word),
+      mode,
+      choices: options(word, bank.words, 'term', Math.random),
+    };
+  }
+
+  const sentence = bank.contexts.get(word.id)?.[0];
+  if (sentence) return fillItem(word, sentence, bank.words, Math.random);
 }
 
 function dailyPool(mode: Mode, language: Language, random: () => number): PracticeItem[] {
@@ -121,7 +142,7 @@ export function practiceItems(mode: Exclude<Mode, 'quiz'>, language: Language, w
         const terms = contrast[2].map(id => words.get(id)?.term);
         if (terms.every(term => term !== undefined) && new Set([word.term, ...terms]).size === 4) {
           return { id: word.id, mode: 'fill', prompt: sentence, answer: word.term, example: word.example,
-            note: contrast[3], choices: shuffle([word.term, ...terms]) };
+            definition: word.definition, note: contrast[3], choices: shuffle([word.term, ...terms]) };
         }
       }
       return fillItem(word, sentence, bank.words, Math.random);
@@ -151,6 +172,12 @@ export function dailyItems(language: Language, date: string) {
     usedWords.add(item.id);
     return item;
   });
+}
+
+export function wordInBlank(word: string, beforeBlank: string, language: Language) {
+  const startsSentence = !beforeBlank.trim() || /[.!?]\s+$/.test(beforeBlank);
+  return word.replace(/^\p{L}(?!\p{Lu})/u, first =>
+    startsSentence ? first.toLocaleUpperCase(language) : first.toLocaleLowerCase(language));
 }
 
 export function matchesWord(response: string, term: string, language: Language) {

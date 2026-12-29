@@ -35,7 +35,7 @@ export function useWorkspaceProgress(userId?: string) {
         requested.current = false;
         let next = readCloud(userId);
         const pending = cloudOutboxGroups(userId, next);
-        // Replay older caches to recover correct-answer counts without clearing offline progress.
+        // Replay older caches to recover answer and bonus correctness without clearing offline progress.
         if (next.version !== cloudCacheVersion) {
           next = { ...next, cursor: 0, projection: emptyProjection(), version: cloudCacheVersion };
         }
@@ -131,5 +131,5 @@ export function useWorkspaceProgress(userId?: string) {
 
   const projection = userId && cache ? cloudOutbox(userId, cache).reduce(applyProgressEvent, cache.projection) : guest;
   const progress = visibleProgress(projection);
-  return { progress, dailyAttempts: projection.daily, dispatch, commitRound, status, sync };
+  return { progress, dailyAttempts: projection.daily, dailyBonuses: projection.bonuses, dispatch, commitRound, status, sync };
 }

@@ -24,7 +24,7 @@ export function ExitExerciseDialog({ language, onContinue, onExit }: {
     <p id="exit-dialog-description">{copy.confirmExit}</p>
     <div className="exit-dialog-actions">
       <button type="button" className="primary" onClick={onContinue}>{copy.continueSession}</button>
-      <button type="button" className="secondary exit-dialog-leave" onClick={onExit}>{copy.endSession}</button>
+      <button type="button" className="secondary danger" onClick={onExit}>{copy.endSession}</button>
     </div>
   </dialog>;
 }

@@ -72,7 +72,7 @@ export function writeGuestRound(events: ProgressEvent[]) {
 }
 
 export type CloudCache = { cursor: number; projection: Projection; acknowledged: string[]; version?: number };
-export const cloudCacheVersion = 1;
+export const cloudCacheVersion = 2;
 const cloudKey = (userId: string) => `lexify-cloud-cache:${userId}`;
 const outboxPrefix = (userId: string) => `lexify-cloud-outbox:${userId}:`;
 

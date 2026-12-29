@@ -13,14 +13,21 @@ type Attempt = {
   quiz?: { level: string; score: number };
   review?: { word: string; previous: Review; next: Review };
 };
-type Action = Attempt | { type: 'word'; word: string; review: Review | null }
+// Keep bonus answers in the attempt log under a distinct mode so older clients skip them.
+type BonusAttempt = {
+  type: 'attempt'; mode: 'daily-word-bonus'; bonusMode: Mode; exercise: string; date: string; correct: boolean;
+};
+type Action = Attempt | BonusAttempt | { type: 'word'; word: string; review: Review | null }
   | { type: 'schedule'; words: string[]; today: string } | { type: 'legacy'; progress: LanguageProgress };
 export type ProgressEvent = Action & { id: string; language: Language; at: number };
 export type DailyAttempts = Partial<Record<string, Attempt & { challenge: Challenge }>>;
+// Older offline caches recorded completion without retaining correctness.
+export type DailyBonuses = Record<string, 'correct' | 'incorrect' | true>;
 type Projection = {
   legacy: Progress;
   practice: Progress;
   daily: Record<Language, DailyAttempts>;
+  bonuses?: Record<Language, DailyBonuses>;
   words: Record<Language, Record<string, Review | null>>;
 };
 
@@ -75,6 +82,15 @@ export function applyProgressEvent(projection: Projection, event: ProgressEvent)
       if (!existing || existing.due > event.today) words[word] = { due: event.today, interval: 0 };
     }
     return { ...projection, words: { ...projection.words, [language]: words } };
+  }
+
+  if (event.mode === 'daily-word-bonus') {
+    const bonuses = projection.bonuses ?? { en: {}, sv: {} };
+    const key = `${event.date}:${event.bonusMode}`;
+    const previous = bonuses[language][key];
+    if (previous === 'correct' || previous === 'incorrect') return projection;
+    const result = event.correct ? 'correct' : 'incorrect';
+    return { ...projection, bonuses: { ...bonuses, [language]: { ...bonuses[language], [key]: result } } };
   }
 
   const practice = projection.practice[language];
@@ -179,6 +195,12 @@ export function parseEvent(value: unknown): ProgressEvent | null {
   }
   if (event.type === 'schedule' && dateString(event.today) && Array.isArray(event.words)) {
     return { ...base, type: 'schedule', today: event.today, words: event.words.filter(safeString) };
+  }
+  if (event.type === 'attempt' && event.mode === 'daily-word-bonus' &&
+    safeString(event.exercise) && dateString(event.date) && typeof event.correct === 'boolean') {
+    const mode = modes.find(mode => mode.id === event.bonusMode);
+    if (mode) return { ...base, type: 'attempt', mode: 'daily-word-bonus', bonusMode: mode.id,
+      exercise: event.exercise, date: event.date, correct: event.correct };
   }
   const mode = storedModes.find(mode => mode === event.mode);
   if (event.type !== 'attempt' || !mode || !safeString(event.exercise) || !dateString(event.date)) return null;

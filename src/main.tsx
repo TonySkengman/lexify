@@ -4,6 +4,7 @@ import type { User } from '@supabase/supabase-js';
 import { Account } from './Account';
 import { playAnswerSound } from './answer-sound';
 import { dailyAnswers, DailyChallengeResult } from './DailyChallengeResult';
+import { DailyWordBonus } from './DailyWordBonus';
 import { dailyQuests, newQuestRewards, type QuestReward } from './daily-quests';
 import { defaultRoundSize, modes, quizScoreKey, roundSizes, type DifficultyLevel, type Language, type Mode, type RoundSize } from './content';
 import { ExerciseCard } from './ExerciseCard';
@@ -11,16 +12,17 @@ import { ExitExerciseDialog } from './ExitExerciseDialog';
 import { displayName, greetingPeriod } from './greetings';
 import { LanguagePicker } from './LanguagePicker';
 import { OverviewGreeting } from './OverviewGreeting';
-import { dailyGoal, dailyItems, practiceItems, quizItems, weakWordItems, type PracticeItem } from './practice';
+import { ProfileXpHistory } from './ProfileXpHistory';
+import { dailyGoal, dailyItems, dailyWordItem, practiceItems, quizItems, weakWordItems, type PracticeItem } from './practice';
 import { dateKey, reviewAnswer, streak } from './progress';
 import { dailyResponseLimit, newEvent, type ProgressEvent } from './progress-events';
-import { profileXp, xpLevel, xpPerCorrectAnswer, xpPerLevel } from './profile-xp';
+import { profileXp, profileXpByDate, xpLevel, xpPerCorrectAnswer, xpPerCorrectBonus, xpPerLevel } from './profile-xp';
 import { RoundResult } from './RoundResult';
 import { supabase } from './supabase';
 import { translations } from './translations';
 import { usePronunciation } from './usePronunciation';
 import { useVocabulary } from './useVocabulary';
-import { WordOfTheDay } from './WordOfTheDay';
+import { DailyWordQuest, WordOfTheDay } from './WordOfTheDay';
 import { useWorkspaceProgress } from './useWorkspaceProgress';
 import './styles.css';
 
@@ -30,6 +32,7 @@ type Session = {
   items: PracticeItem[]; index: number; score: number; correctStreak: number;
   attempts: ProgressEvent[];
   answerXp: number; rewards: QuestReward[]; resultXp?: number;
+  bonus?: { date: string; item: PracticeItem };
 } & (
   | { kind: 'practice'; mode: Exclude<Mode, 'quiz'>; level: DifficultyLevel; roundSize: RoundSize }
   | { kind: 'quiz'; level: DifficultyLevel; roundSize: RoundSize; missed: string[]; retry: boolean; newRecord?: boolean }
@@ -73,7 +76,7 @@ function App() {
 }
 
 function Workspace({ user, language, onLanguageChange }: { user: User | null; language: Language; onLanguageChange: (language: Language) => void }) {
-  const { progress: allProgress, dailyAttempts, dispatch, commitRound, status, sync } = useWorkspaceProgress(user?.id);
+  const { progress: allProgress, dailyAttempts, dailyBonuses, dispatch, commitRound, status, sync } = useWorkspaceProgress(user?.id);
   const bank = useVocabulary(language);
   const [dark, setDark] = useState(() => preference('lexify-theme') === 'dark');
   const [soundEnabled, setSoundEnabled] = useState(() => preference('lexify-answer-sound') !== 'off');
@@ -104,8 +107,7 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
       if (!screen || !/^[1-3]$/.test(event.key) || event.defaultPrevented || event.isComposing || event.repeat ||
         event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       const target = event.target;
-      if (!(target instanceof HTMLElement) || (target !== document.body && !screen.contains(target))) return;
-      if (target.closest('input, select, textarea, [contenteditable]')) return;
+      if (!(target instanceof HTMLElement) || target.closest('input, select, textarea, [contenteditable], dialog')) return;
 
       const level = screen.querySelector<HTMLButtonElement>(`button[aria-keyshortcuts="${event.key}"]:enabled`);
       if (!level) return;
@@ -149,7 +151,7 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
   const todayCount = progress.byMode[`day:${today}`] ?? 0;
   const dailyCompleted = Math.min(dailyGoal, progress.challenges[today] ?? 0);
   const dailyFinished = dailyCompleted === dailyGoal;
-  const totalXp = profileXp(allProgress);
+  const totalXp = profileXp(allProgress, dailyBonuses);
   const { level, levelXp } = xpLevel(totalXp);
   const levelXpWidth = `${levelXp / xpPerLevel * 100}%`;
   const levelXpLabel = copy.xpProgress(levelXp, xpPerLevel);
@@ -163,6 +165,7 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
   const exerciseInProgress = Boolean(item);
   const useWorkspaceColumn = activeMode || view === 'daily' || view === 'collection' || view === 'weak' || view === 'account';
   const done = Boolean(session?.items.length && session.index >= session.items.length);
+  const bonus = session?.bonus;
   const missedWords = session?.kind === 'quiz' ? words.filter(word => session.missed.includes(word.id)) : [];
   const missedDue = missedWords.every(word => progress.saved[word.id]?.due <= today);
 
@@ -301,6 +304,10 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
       }, eventId)];
     }
     if (finished) {
+      if (!dailyBonuses?.[language][`${date}:${item.mode}`]) {
+        const bonusItem = dailyWordItem(item.mode, language, date);
+        if (bonusItem) next.bonus = { date, item: bonusItem };
+      }
       const attempts = next.attempts;
       const updated = commitRound(attempts);
       next.attempts = [];
@@ -310,7 +317,7 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
         next.answerXp = next.score * xpPerCorrectAnswer;
         const dates = new Set(attempts.flatMap(event => event.type === 'attempt' ? [event.date] : []));
         next.rewards = [...dates].flatMap(day => newQuestRewards(language, day, progress, updated[language]));
-        next.resultXp = profileXp(updated);
+        next.resultXp = profileXp(updated, dailyBonuses);
       }
     }
     setToday(date);
@@ -363,6 +370,11 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
     <main className="app-main">
       <header className="topbar">
         <div><span className="crumb">Lexify / </span>{pageTitle}</div>
+        <time className="topbar-date" dateTime={today}>
+          {new Intl.DateTimeFormat(language === 'sv' ? 'sv-SE' : 'en-GB', {
+            dateStyle: 'full', timeZone: 'UTC',
+          }).format(new Date(today))}
+        </time>
         <div className="topbar-controls">
           <span className="streak">{copy.streak(streak(progress.days))} <span aria-hidden="true">✦</span></span>
           <LanguagePicker language={language} label={copy.language} onChange={changeLanguage} />
@@ -412,16 +424,17 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
                 const count = Math.min(current, target);
                 const complete = count === target;
                 return <li key={title} data-complete={complete}>
-                  <div className="daily-quest-copy">
-                    <h3>{title}</h3>
-                    <span className="daily-quest-reward">+{xp} XP</span>
+                  <h3>{title}</h3>
+                  <div className="meter daily-quest-meter" aria-hidden="true">
+                    <div style={{ width: `${count / target * 100}%` }} />
                   </div>
-                  <div className="daily-quest-progress">
-                    <div className="meter" aria-hidden="true"><div style={{ width: `${count / target * 100}%` }} /></div>
+                  <div className="daily-quest-summary">
                     <span>{complete ? <><span aria-hidden="true">✓ </span>{questCopy.complete}</> : `${count} / ${target}`}</span>
+                    <span className="daily-quest-reward">+{xp} XP</span>
                   </div>
                 </li>;
               })}
+              <DailyWordQuest language={language} date={today} bonuses={dailyBonuses?.[language]} />
             </ul>
           </section>
         </>}
@@ -434,15 +447,6 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
             </p>}
           </div>
           {!user && accountCard}
-          <section className="profile-level" aria-labelledby="profile-level-heading">
-            <div className="profile-level-heading">
-              <h2 id="profile-level-heading">{copy.profileLevel(level)}</h2>
-              <span>{levelXpLabel}</span>
-            </div>
-            <div className="meter" aria-hidden="true"><div style={{ width: levelXpWidth }} /></div>
-            <p className="profile-level-next">{copy.xpToNextLevel(xpPerLevel - levelXp, level + 1)}</p>
-            <p>{copy.xpPerAnswer(xpPerCorrectAnswer)}</p>
-          </section>
           <section className="profile-progress" aria-labelledby="profile-progress-heading">
             <h2 id="profile-progress-heading">{copy.progress}</h2>
             <dl className="profile-progress-stats">
@@ -495,6 +499,17 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
               </button>
             </section>
           </section>
+          <section className="profile-level" aria-labelledby="profile-level-heading">
+            <div className="profile-level-heading">
+              <h2 id="profile-level-heading">{copy.profileLevel(level)}</h2>
+              <span>{levelXpLabel}</span>
+            </div>
+            <div className="meter" aria-hidden="true"><div style={{ width: levelXpWidth }} /></div>
+            <p className="profile-level-next">{copy.xpToNextLevel(xpPerLevel - levelXp, level + 1)}</p>
+            <p>{copy.xpPerAnswer(xpPerCorrectAnswer, xpPerCorrectBonus)}</p>
+          </section>
+          <ProfileXpHistory language={language} today={today} totals={profileXpByDate(allProgress, dailyBonuses)}
+            activityDays={Object.values(allProgress).flatMap(({ days }) => days)} />
           {user && accountCard}
         </>}
         {view === 'collection' && <>
@@ -555,11 +570,27 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
             })}</div>
           </div>
         </section>}
-        {session && done && (session.kind === 'daily' ? <section className="exercise-card complete">
+        {session && bonus && <DailyWordBonus item={bonus.item} language={language}
+          onAnswer={correct => {
+            playAnswerFeedback(correct);
+            dispatch(newEvent(language, {
+              type: 'attempt', mode: 'daily-word-bonus', bonusMode: bonus.item.mode, exercise: bonus.item.id,
+              date: bonus.date, correct,
+            }, `daily-word-bonus:${language}:${bonus.date}:${bonus.item.mode}`));
+          }}
+          onContinue={() => {
+            const key = `${bonus.date}:${bonus.item.mode}`;
+            const earned = dailyBonuses?.[language][key] === 'correct';
+            const rewards = earned
+              ? [...session.rewards, { key, title: copy.dailyWordBonus, xp: xpPerCorrectBonus }]
+              : session.rewards;
+            setSession({ ...session, bonus: undefined, rewards, resultXp: totalXp });
+          }} />}
+        {session && done && !bonus && (session.kind === 'daily' ? <section className="exercise-card complete">
           <span className="mode-icon" aria-hidden="true">✓</span>
           <h2>{copy.dailyComplete}</h2>
           <DailyChallengeResult key={session.date} items={session.items} language={language} date={session.date}
-            attempts={dailyAttempts[language]} finishedHere={Boolean(session.finishedHere)} onAnswer={playAnswerFeedback} />
+            attempts={dailyAttempts[language]} finishedHere={Boolean(session.finishedHere)} />
         </section> : <section className="exercise-card complete round-result">
           <RoundResult language={language} score={session.score} total={session.items.length}
             difficulty={session.kind === 'weak' ? undefined : session.kind === 'quiz' && session.retry ? copy.missedWords : copy.levels[session.level.name]}
@@ -587,6 +618,7 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
           instruction={copy.modes[item.mode].instruction}
           saved={Boolean(progress.saved[item.id])} onSave={toggleWord}
           correctStreak={session.correctStreak} previouslyMissed={Boolean(progress.misses[item.id])}
+          bonusNext={!dailyBonuses?.[language][`${today}:${item.mode}`]}
           soundEnabled={soundEnabled} onSoundChange={changeAnswerSound} onAnswer={playAnswerFeedback}
           pronunciation={item.mode === 'quiz' && speech.supported ? {
             automatic: autoPronunciation, speaking: speech.speaking, unavailable: speech.unavailable,
