@@ -9,22 +9,24 @@ const confetti = [
   [74, 46, -135], [49, 60, 160], [-50, 59, -190],
 ];
 
-type Props = { language: Language; score: number; total: number; newRecord?: boolean; animate?: boolean };
+export function RoundConfetti() {
+  return <span className="round-confetti" aria-hidden="true">
+    {confetti.map(([x, y, spin]) => <i key={x} style={{
+      '--confetti-x': `${x}px`, '--confetti-y': `${y}px`, '--confetti-spin': `${spin}deg`,
+    } as CSSProperties} />)}
+  </span>;
+}
 
-export function RoundCelebration({ language, score, total, newRecord, animate = true }: Props) {
+type Props = { language: Language; score: number; total: number; animate?: boolean };
+
+export function RoundCelebration({ language, score, total, animate = true }: Props) {
   const copy = translations[language];
-  const perfect = total > 0 && score === total;
-  if (!perfect && !newRecord) return null;
+  if (total === 0 || score !== total) return null;
 
   return <div className="round-celebration">
-    {perfect && <div className="perfect-round">
-      {animate && <span className="round-confetti" aria-hidden="true">
-        {confetti.map(([x, y, spin]) => <i key={x} style={{
-          '--confetti-x': `${x}px`, '--confetti-y': `${y}px`, '--confetti-spin': `${spin}deg`,
-        } as CSSProperties} />)}
-      </span>}
+    <div className="perfect-round">
+      {animate && <RoundConfetti />}
       <span className="round-award"><span aria-hidden="true">✦</span> {copy.perfectRound}</span>
-    </div>}
-    {newRecord && <p className="round-record">{copy.newRecord(score, total)}</p>}
+    </div>
   </div>;
 }

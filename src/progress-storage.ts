@@ -27,10 +27,15 @@ function entries(prefix: string) {
   return [...keys].filter(key => key.startsWith(prefix));
 }
 
-function events(prefix: string) {
-  return entries(prefix).map(key => parseEvent(read(key, null)))
-    .filter((event): event is ProgressEvent => Boolean(event))
-    .sort((a, b) => a.at - b.at);
+function readEvents(key: string) {
+  const stored = read<unknown>(key, null);
+  return (Array.isArray(stored) ? stored : [stored]).map(parseEvent)
+    .filter((event): event is ProgressEvent => Boolean(event));
+}
+
+function eventGroups(prefix: string) {
+  return entries(prefix).map(readEvents).filter(group => group.length > 0)
+    .sort((a, b) => a[0].at - b[0].at);
 }
 
 function guestEvents() {
@@ -40,7 +45,7 @@ function guestEvents() {
     return progress.completed || Object.keys(progress.saved).length || progress.days.length || Object.keys(progress.bestQuiz).length
       ? [newEvent(language, { type: 'legacy', progress }, `legacy:${language}`)] : [];
   });
-  return [...legacyEvents, ...events(guestPrefix)];
+  return [...legacyEvents, ...eventGroups(guestPrefix).flat()];
 }
 
 export function guestProjection() {
@@ -54,17 +59,36 @@ export function writeGuest(event: ProgressEvent) {
   return true;
 }
 
-export type CloudCache = { cursor: number; projection: Projection; acknowledged: string[] };
+function writeRound(prefix: string, events: ProgressEvent[]) {
+  if (!events.length) return false;
+  const key = `${prefix}round:${events[0].id}`;
+  if (read(key, null)) return false;
+  write(key, events);
+  return true;
+}
+
+export function writeGuestRound(events: ProgressEvent[]) {
+  return writeRound(guestPrefix, events);
+}
+
+export type CloudCache = { cursor: number; projection: Projection; acknowledged: string[]; version?: number };
+export const cloudCacheVersion = 1;
 const cloudKey = (userId: string) => `lexify-cloud-cache:${userId}`;
 const outboxPrefix = (userId: string) => `lexify-cloud-outbox:${userId}:`;
 
 export function readCloud(userId: string): CloudCache {
-  return read(cloudKey(userId), { cursor: 0, projection: emptyProjection(), acknowledged: [] });
+  return read(cloudKey(userId), { cursor: 0, projection: emptyProjection(), acknowledged: [], version: cloudCacheVersion });
 }
 
 export function cloudOutbox(userId: string, cache: CloudCache) {
+  return cloudOutboxGroups(userId, cache).flat();
+}
+
+export function cloudOutboxGroups(userId: string, cache: CloudCache) {
   const acknowledged = new Set(cache.acknowledged);
-  return events(outboxPrefix(userId)).filter(event => !acknowledged.has(event.id));
+  return eventGroups(outboxPrefix(userId))
+    .map(group => group.filter(event => !acknowledged.has(event.id)))
+    .filter(group => group.length > 0);
 }
 
 export function writeCloudEvent(userId: string, event: ProgressEvent) {
@@ -72,12 +96,17 @@ export function writeCloudEvent(userId: string, event: ProgressEvent) {
   if (!read(key, null)) write(key, event);
 }
 
+export function writeCloudRound(userId: string, events: ProgressEvent[]) {
+  return writeRound(outboxPrefix(userId), events);
+}
+
 export function saveCloud(userId: string, cache: CloudCache) {
   const next = readCloud(userId);
   if (next.cursor > cache.cursor) return next;
   write(cloudKey(userId), cache);
-  for (const id of cache.acknowledged) {
-    const key = `${outboxPrefix(userId)}${id}`;
+  const acknowledged = new Set(cache.acknowledged);
+  for (const key of entries(outboxPrefix(userId))) {
+    if (!readEvents(key).every(event => acknowledged.has(event.id))) continue;
     try { localStorage.removeItem(key); } catch { /* Keep acknowledgement if storage is unavailable. */ }
     fallback.delete(key);
   }

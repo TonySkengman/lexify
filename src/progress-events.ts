@@ -1,5 +1,5 @@
 import { modes, roundSizes, type Language, type Mode } from './content';
-import { emptyProgress, recordAttempt, type LanguageProgress, type Progress, type Review } from './progress';
+import { dailyModeKey, emptyProgress, recordAttempt, type LanguageProgress, type Progress, type Review } from './progress';
 
 // Guest and account event logs still contain attempts from retired modes.
 const retiredModes = ['elevate', 'simplify', 'articulate', 'vocabulary', 'recall'] as const;
@@ -81,6 +81,14 @@ export function applyProgressEvent(projection: Projection, event: ProgressEvent)
   const key = event.challenge && `${event.challenge.date}:${event.challenge.question}`;
   if (key && Object.hasOwn(projection.daily[language], key)) return projection;
   const updated = recordAttempt(practice, event.mode, event.exercise, event.date, event.correct);
+  if (!event.challenge) {
+    const modeDay = dailyModeKey(event.date, event.mode);
+    updated.byMode[modeDay] = (practice.byMode[modeDay] ?? 0) + 1;
+    if (event.correct) {
+      const correctDay = `correct:${event.date}`;
+      updated.byMode[correctDay] = (practice.byMode[correctDay] ?? 0) + 1;
+    }
+  }
   const seenId = `${event.mode}:${event.exercise}`;
   updated.seen[seenId] = Math.max(practice.seen[seenId] ?? 0, event.at);
   let next = { ...projection, practice: { ...projection.practice, [language]: updated } };
@@ -113,7 +121,14 @@ export function visibleProgress(projection: Projection): Progress {
     for (const [key, count] of Object.entries(practice.byMode)) byMode[key] = (byMode[key] ?? 0) + count;
     let completed = base.completed + practice.completed;
     for (const attempt of Object.values(projection.daily[language])) {
-      if (attempt && (base.challenges[attempt.challenge.date] ?? 0) >= attempt.challenge.question) {
+      if (!attempt) continue;
+      const modeDay = dailyModeKey(attempt.date, attempt.mode);
+      byMode[modeDay] = (byMode[modeDay] ?? 0) + 1;
+      if (attempt.correct) {
+        const correctDay = `correct:${attempt.date}`;
+        byMode[correctDay] = (byMode[correctDay] ?? 0) + 1;
+      }
+      if ((base.challenges[attempt.challenge.date] ?? 0) >= attempt.challenge.question) {
         completed--;
         byMode[attempt.mode]--;
         byMode[`day:${attempt.date}`]--;

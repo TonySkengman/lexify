@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Language } from './content';
 import { matchesWord, type PracticeItem } from './practice';
+import { PronunciationButton } from './PronunciationButton';
 import { translations } from './translations';
 
 type Props = {
@@ -15,6 +16,19 @@ type Props = {
   previouslyMissed: boolean;
   soundEnabled: boolean;
   onSoundChange: (enabled: boolean) => void;
+  pronunciation?: {
+    automatic: boolean;
+    speaking: boolean;
+    unavailable: boolean;
+    onChange: (enabled: boolean) => void;
+    onPlay: () => void;
+  };
+  choicePronunciation?: {
+    enabled: boolean;
+    unavailable: boolean;
+    onChange: (enabled: boolean) => void;
+    onPlay: (word: string) => void;
+  };
   onAnswer: (correct: boolean) => void;
   onSave: (id: string) => void;
   onEnd: () => void;
@@ -23,10 +37,11 @@ type Props = {
 
 export function ExerciseCard({
   item, language, instruction, label, index, total, saved, correctStreak, previouslyMissed,
-  soundEnabled, onSoundChange, onAnswer, onSave, onEnd, onAdvance,
+  soundEnabled, onSoundChange, pronunciation, choicePronunciation, onAnswer, onSave, onEnd, onAdvance,
 }: Props) {
   const [answer, setAnswer] = useState('');
-  const [selectedChoice, setSelectedChoice] = useState<string | null>(null);
+  const [selection, setSelection] = useState<{ word: string; origin?: DOMRect } | null>(null);
+  const selectedChoice = selection?.word ?? null;
   const [outcome, setOutcome] = useState<'submitted' | 'shown' | null>(null);
   const [hint, setHint] = useState(false);
   const { exercise: copy, dailyReview } = translations[language];
@@ -34,7 +49,14 @@ export function ExerciseCard({
   const choiceButtons = useRef<Array<HTMLButtonElement | null>>([]);
   const confirmButton = useRef<HTMLButtonElement>(null);
   const nextButton = useRef<HTMLButtonElement>(null);
+  const gap = useRef<HTMLSpanElement>(null);
   const reverse = item.mode === 'reverse';
+  const fill = item.mode === 'fill';
+  const blank = fill ? /_{3,}/.exec(item.prompt) : null;
+  const sentenceBeforeBlank = blank ? item.prompt.slice(0, blank.index) : '';
+  const startsSentence = !sentenceBeforeBlank.trim() || /[.!?]\s+$/.test(sentenceBeforeBlank);
+  const wordInGap = selectedChoice?.replace(/^\p{L}(?!\p{Lu})/u, first =>
+    startsSentence ? first.toLocaleUpperCase(language) : first.toLocaleLowerCase(language));
   const canCheckAnswer = answer.trim().length > 0;
   const isCorrect = (response: string) => reverse ? matchesWord(response, item.answer, language) : response === item.answer;
   const revealed = outcome !== null;
@@ -47,6 +69,25 @@ export function ExerciseCard({
   useEffect(() => {
     if (revealed) nextButton.current?.focus({ preventScroll: true });
   }, [revealed]);
+
+  const selectChoice = useCallback((word: string, button: HTMLButtonElement | null) => {
+    const origin = fill ? button?.firstElementChild?.getBoundingClientRect() : undefined;
+    setSelection(previous => previous?.word === word ? previous : { word, origin });
+    if (choicePronunciation?.enabled) choicePronunciation.onPlay(word);
+  }, [fill, choicePronunciation]);
+
+  useLayoutEffect(() => {
+    const word = gap.current;
+    const origin = selection?.origin;
+    if (!word || !origin || !word.animate || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const destination = word.getBoundingClientRect();
+    const scale = Math.min(1, origin.height / destination.height);
+    const animation = word.animate([
+      { transform: `translate(${origin.left - destination.left}px, ${origin.top - destination.top}px) scale(${scale})` },
+      { transform: 'none' },
+    ], { duration: 280, easing: 'cubic-bezier(.2, .75, .3, 1)' });
+    return () => animation.cancel();
+  }, [selection]);
 
   useEffect(() => {
     if (reverse) return;
@@ -63,8 +104,9 @@ export function ExerciseCard({
         if (choice === undefined) return;
         event.preventDefault();
         if (!event.repeat) {
-          setSelectedChoice(choice);
-          choiceButtons.current[choiceIndex]?.focus({ preventScroll: true });
+          const button = choiceButtons.current[choiceIndex];
+          selectChoice(choice, button);
+          button?.focus({ preventScroll: true });
         }
         return;
       }
@@ -74,6 +116,7 @@ export function ExerciseCard({
       if (!button) return;
       const focusedButton = target.closest('button');
       if (focusedButton && focusedButton !== button && !focusedButton.matches('.quiz-choice')) return;
+      if (!revealed && fill && focusedButton?.matches('.quiz-choice[data-selected="false"]')) return;
 
       event.preventDefault();
       if (!event.repeat) button.click();
@@ -81,7 +124,7 @@ export function ExerciseCard({
 
     window.addEventListener('keydown', handleShortcut);
     return () => window.removeEventListener('keydown', handleShortcut);
-  }, [reverse, revealed, item.choices]);
+  }, [reverse, fill, revealed, item.choices, selectChoice]);
 
   function submit(response: string) {
     if (revealed) return;
@@ -105,7 +148,19 @@ export function ExerciseCard({
       <div style={{ width: `${completed / total * 100}%` }} />
     </div>
     <p className="instruction">{instruction}</p>
-    <h2 className="prompt" lang={language}>{item.prompt}</h2>
+    {pronunciation
+      ? <div className="word-prompt">
+          <h2 className="prompt" lang={language}>{item.prompt}</h2>
+          <PronunciationButton language={language} speaking={pronunciation.speaking}
+            unavailable={pronunciation.unavailable} onPlay={pronunciation.onPlay} />
+        </div>
+      : <h2 className="prompt" lang={language}>{blank ? <>
+          {sentenceBeforeBlank}
+          <span ref={gap} className="fill-gap" data-filled={Boolean(selectedChoice)}>
+            {wordInGap ?? <span className="sr-only">{copy.blankWord}</span>}
+          </span>
+          {item.prompt.slice(blank.index + blank[0].length)}
+        </> : item.prompt}</h2>}
     {item.mode === 'reverse' ? !revealed && <>
       <label htmlFor="response">{copy.typeWord}</label>
       <textarea id="response" rows={2} lang={language} value={answer}
@@ -123,9 +178,11 @@ export function ExerciseCard({
       {item.choices.map((choice, choiceIndex) => {
         const result = !revealed ? undefined : isCorrect(choice) ? 'correct' : choice === answer ? 'incorrect' : 'muted';
         return <button key={choice} className="secondary quiz-choice" disabled={revealed}
+          aria-pressed={fill ? choice === selectedChoice : undefined}
           ref={button => { choiceButtons.current[choiceIndex] = button; }} aria-keyshortcuts={revealed ? undefined : String(choiceIndex + 1)}
           data-selected={!revealed && choice === selectedChoice} data-result={result}
-          data-answer-hit={correct && result === 'correct'} onClick={() => submit(choice)}>
+          data-answer-hit={correct && result === 'correct'}
+          onClick={event => fill ? selectChoice(choice, event.currentTarget) : submit(choice)}>
           <span lang={language}>{choice}</span>
           {result === 'correct' && <span className="answer-check" aria-hidden="true">✓</span>}
           {result === 'incorrect' && <span className="quiz-choice-cross" aria-hidden="true">×</span>}
@@ -163,20 +220,33 @@ export function ExerciseCard({
           <button className="secondary" onClick={() => setOutcome('shown')}>{copy.revealAnswer} →</button>
         </>}
         {selectedChoice !== null && <button ref={confirmButton} className="primary" aria-keyshortcuts="Enter"
-          onClick={() => submit(selectedChoice)}>{copy.checkAnswer}</button>}
-        <button className="text-button" onClick={onEnd}>{copy.endSession}</button>
+          onClick={() => submit(selectedChoice)}>{fill ? copy.confirmAnswer : copy.checkAnswer}</button>}
       </>}
-      {revealed && <>
-        <button className="secondary small" onClick={() => onSave(item.id)}>{saved ? copy.removeSavedWord : copy.saveWord}</button>
-        <button ref={nextButton} className="primary" aria-keyshortcuts={reverse ? undefined : 'Enter'}
-          onClick={() => onAdvance(correct, outcome === 'submitted' ? answer : '')}>
-          {last ? copy.seeResults : copy.nextQuestion} →
-        </button>
-      </>}
+      {revealed && <button className="secondary small" onClick={() => onSave(item.id)}>{saved ? copy.removeSavedWord : copy.saveWord}</button>}
+      <button className="text-button" onClick={onEnd}>{copy.endSession}</button>
+      {revealed && <button ref={nextButton} className="primary" aria-keyshortcuts={reverse ? undefined : 'Enter'}
+        onClick={() => onAdvance(correct, outcome === 'submitted' ? answer : '')}>
+        {last ? copy.seeResults : copy.nextQuestion} →
+      </button>}
     </div>
     <label className="answer-sound">
       <input type="checkbox" checked={soundEnabled} onChange={event => onSoundChange(event.target.checked)} />
       {copy.answerSound}
     </label>
+    {pronunciation && <label className="answer-sound">
+      <input type="checkbox" checked={pronunciation.automatic} onChange={event => pronunciation.onChange(event.target.checked)} />
+      {copy.automaticPronunciation}
+    </label>}
+    {choicePronunciation && <>
+      <label className="answer-sound">
+        <input type="checkbox" checked={choicePronunciation.enabled} onChange={event => {
+          const enabled = event.target.checked;
+          choicePronunciation.onChange(enabled);
+          if (enabled && selectedChoice && !revealed) choicePronunciation.onPlay(selectedChoice);
+        }} />
+        {copy.readSelectedWord}
+      </label>
+      {choicePronunciation.unavailable && <span className="pronunciation-message" role="status">{copy.pronunciationUnavailable}</span>}
+    </>}
   </section>;
 }

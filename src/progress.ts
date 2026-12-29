@@ -24,6 +24,10 @@ export function dateKey(date = new Date()) {
   return `${date.getFullYear()}-${month}-${day}`;
 }
 
+export function dailyModeKey(date: string, mode: string) {
+  return `mode:${date}:${mode}`;
+}
+
 export function reviewAnswer(previous: Review | undefined, correct: boolean, date: Date) {
   if (!previous || previous.due > dateKey(date)) return undefined;
   const interval = correct ? Math.min(60, Math.max(1, previous.interval * 2)) : 0;

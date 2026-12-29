@@ -16,9 +16,11 @@ Choose **Easy**, **Intermediate**, or **Advanced**, and set each round to **5, 1
 
 The **Daily Challenge** gives you five questions from the three modes each day. After a Word Quiz, you can retry missed words or schedule them for review in Reverse Quiz.
 
+The overview shows three **Daily Quests** that rotate by date. They include goals for completed exercises, correct answers, specific training modes, and the Daily Challenge. Each correct answer earns 2 XP, and completed quests add their listed bonus XP to your profile level automatically.
+
 Save words from any mode to **My vocabulary**. Correct answers on due Reverse Quiz reviews increase the time until the next review. Missed words stay due for another try.
 
-From the overview, **Practice weak words** gives you a short Reverse Quiz session across difficulties. It starts with saved words due for review and includes words you’ve missed at least twice since your last correct answer.
+On your profile, **Practice weak words** gives you a short Reverse Quiz session across difficulties. It starts with saved words due for review and includes words you’ve missed at least twice since your last correct answer.
 
 ## Your progress
 

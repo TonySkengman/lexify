@@ -21,15 +21,22 @@ after(async () => {
 });
 const { applyProgressEvent, emptyProjection, newEvent, parseEvent, visibleProgress } = await server.ssrLoadModule('/src/progress-events.ts');
 const { DailyChallengeResult } = await server.ssrLoadModule('/src/DailyChallengeResult.tsx');
+const { ExitExerciseDialog } = await server.ssrLoadModule('/src/ExitExerciseDialog.tsx');
+const { selectPronunciationVoice } = await server.ssrLoadModule('/src/usePronunciation.ts');
+const { dailyQuests, earnedQuestXp, newQuestRewards } = await server.ssrLoadModule('/src/daily-quests.ts');
+const { profileXp, xpLevel } = await server.ssrLoadModule('/src/profile-xp.ts');
+const { RoundResult } = await server.ssrLoadModule('/src/RoundResult.tsx');
 const { WordOfTheDay } = await server.ssrLoadModule('/src/WordOfTheDay.tsx');
 const { greetingPeriod, selectGreeting } = await server.ssrLoadModule('/src/greetings.ts');
-const { emptyProgress, recordAttempt, reviewAnswer } = await server.ssrLoadModule('/src/progress.ts');
+const { dailyModeKey, emptyProgress, recordAttempt, reviewAnswer } = await server.ssrLoadModule('/src/progress.ts');
 const { dailyItems, matchesWord, practiceItems, quizItems, weakWordItems } = await server.ssrLoadModule('/src/practice.ts');
 const { contrasts } = await server.ssrLoadModule('/src/additional-words.ts');
 const { levelsByLanguage, wordBanks } = await server.ssrLoadModule('/src/practice-content.ts');
 const { bankFromRows, bundledVocabulary } = await server.ssrLoadModule('/src/vocabulary.ts');
 const { roundSizes, quizScoreKey } = await server.ssrLoadModule('/src/content.ts');
-const { cloudOutbox, guestProjection, readCloud, saveCloud, writeCloudEvent, writeGuest } = await server.ssrLoadModule('/src/progress-storage.ts');
+const {
+  cloudOutbox, cloudOutboxGroups, guestProjection, readCloud, saveCloud, writeCloudEvent, writeCloudRound, writeGuest, writeGuestRound,
+} = await server.ssrLoadModule('/src/progress-storage.ts');
 const { useWorkspaceProgress } = await server.ssrLoadModule('/src/useWorkspaceProgress.ts');
 const storage = new Map();
 globalThis.localStorage = {
@@ -42,6 +49,26 @@ globalThis.localStorage = {
 const date = '2026-12-13';
 const attempt = { type: 'attempt', mode: 'quiz', exercise: 'nuance', date };
 const fold = events => visibleProgress(events.reduce(applyProgressEvent, emptyProjection()));
+
+test('uses the app dialog with clear actions to continue or end an exercise', () => {
+  const html = renderToStaticMarkup(createElement(ExitExerciseDialog, {
+    language: 'sv', onContinue: () => {}, onExit: () => {},
+  }));
+  assert.match(html, /<dialog[^>]+aria-labelledby="exit-dialog-title"/);
+  assert.match(html, /Dina framsteg i den här omgången sparas inte/);
+  assert.match(html, /Fortsätt öva<\/button><button[^>]+>Avsluta övningen/);
+});
+
+test('uses only Google UK English Male for English pronunciation', () => {
+  const daniel = { lang: 'en-GB', name: 'Daniel', default: true };
+  const male = { lang: 'en_GB', name: 'Google UK English Male', default: false };
+  const mislabeled = { ...male, lang: 'sv-SE' };
+  const swedish = { lang: 'sv-SE', name: 'Alva', default: true };
+  assert.equal(selectPronunciationVoice([daniel, mislabeled, swedish, male], 'en'), male);
+  assert.equal(selectPronunciationVoice([daniel, mislabeled, swedish], 'en'), undefined);
+  assert.equal(selectPronunciationVoice([], 'en'), undefined);
+  assert.equal(selectPronunciationVoice([male, swedish], 'sv'), swedish);
+});
 
 test('rotates a single word of the day and includes examples in each daily exercise mode', () => {
   for (const language of ['en', 'sv']) {
@@ -108,12 +135,120 @@ test('counts a daily question once across retries and legacy snapshots', () => {
   old.completed = 1;
   old.byMode = { quiz: 1, [`day:${date}`]: 1 };
   old.challenges = { [date]: 1 };
-  const first = newEvent('en', { ...attempt, challenge: { date, question: 1 } }, `daily:en:${date}:1`);
-  const second = newEvent('en', { ...attempt, challenge: { date, question: 2 } }, `daily:en:${date}:2`);
+  const first = newEvent('en', { ...attempt, correct: true, challenge: { date, question: 1 } }, `daily:en:${date}:1`);
+  const second = newEvent('en', { ...attempt, correct: false, challenge: { date, question: 2 } }, `daily:en:${date}:2`);
   const result = fold([first, second, first, newEvent('en', { type: 'legacy', progress: old })]).en;
   assert.equal(result.completed, 2);
   assert.equal(result.byMode[`day:${date}`], 2);
+  assert.equal(result.byMode[`correct:${date}`], 1);
+  assert.equal(result.byMode[dailyModeKey(date, 'quiz')], 2);
   assert.equal(result.challenges[date], 2);
+});
+
+test('daily quest counters track correct practice answers by date and language', () => {
+  const tomorrow = '2026-12-14';
+  const result = fold([
+    newEvent('en', { ...attempt, correct: true }),
+    newEvent('en', { ...attempt, correct: false }),
+    newEvent('en', { ...attempt, date: tomorrow, correct: true }),
+    newEvent('sv', { ...attempt, correct: true }),
+  ]);
+  assert.equal(result.en.byMode[`day:${date}`], 2);
+  assert.equal(result.en.byMode[`correct:${date}`], 1);
+  assert.equal(result.en.byMode[`day:${tomorrow}`], 1);
+  assert.equal(result.en.byMode[`correct:${tomorrow}`], 1);
+  assert.equal(result.sv.byMode[`correct:${date}`], 1);
+  assert.equal(result.sv.byMode[`correct:${tomorrow}`], undefined);
+});
+
+test('chooses stable daily quests that rotate across dates and share goals across languages', () => {
+  const progress = emptyProgress().en;
+  const start = Date.parse('2026-12-01');
+  let previous = [];
+  for (let offset = 0; offset < 60; offset++) {
+    const date = new Date(start + offset * 86_400_000).toISOString().slice(0, 10);
+    const quests = dailyQuests('en', date, progress);
+    const titles = quests.map(quest => quest.title);
+    assert.equal(new Set(titles).size, 3);
+    assert.ok(titles.every(title => !previous.includes(title)));
+    assert.deepEqual(quests, dailyQuests('en', date, progress));
+    assert.deepEqual(quests.map(({ target, xp }) => [target, xp]), dailyQuests('sv', date, progress).map(({ target, xp }) => [target, xp]));
+    previous = titles;
+  }
+});
+
+test('counts distinct training modes once and marks the Daily Challenge only when finished', () => {
+  const tomorrow = '2026-12-14';
+  const dailyEvents = dailyItems('en', date).map((item, index) => newEvent('en', {
+    ...attempt, mode: item.mode, exercise: item.id, challenge: { date, question: index + 1 },
+  }));
+  const incomplete = fold(dailyEvents.slice(0, -1)).en;
+  const done = fold(dailyEvents).en;
+  assert.deepEqual(dailyQuests('en', date, incomplete)[2], { title: 'Complete the Daily Challenge', current: 0, target: 1, xp: 25 });
+  assert.deepEqual(dailyQuests('en', date, done)[2], { title: 'Complete the Daily Challenge', current: 1, target: 1, xp: 25 });
+  assert.equal(dailyQuests('en', date, done)[1].current, 2);
+  assert.equal(dailyQuests('en', tomorrow, done)[2].current, 0);
+
+  const next = fold([
+    ...dailyEvents,
+    newEvent('en', { ...attempt, date: tomorrow, mode: 'reverse' }),
+    newEvent('en', { ...attempt, date: tomorrow, mode: 'reverse' }),
+    newEvent('en', { ...attempt, date: tomorrow, mode: 'fill' }),
+    newEvent('sv', { ...attempt, date: tomorrow }),
+  ]).en;
+  assert.equal(dailyQuests('en', tomorrow, next)[1].current, 2);
+  assert.deepEqual(dailyQuests('en', tomorrow, next)[2], { title: 'Practice in 2 different modes', current: 2, target: 2, xp: 15 });
+});
+
+test('awards each completed quest once per language and date and keeps its XP after rotation', () => {
+  const firstDay = '2026-12-29';
+  const nextDay = '2026-12-30';
+  const challengeEvents = (language, date, correct) => dailyItems(language, date).map((item, index) => newEvent(language, {
+    ...attempt, date, correct, mode: item.mode, exercise: item.id, challenge: { date, question: index + 1 },
+  }));
+  const old = challengeEvents('en', '2026-12-28', true);
+  const first = challengeEvents('en', firstDay, true);
+  const next = Array.from({ length: 15 }, () => newEvent('en', { ...attempt, date: nextDay }));
+  assert.equal(earnedQuestXp(fold(old)), 0);
+  assert.equal(earnedQuestXp(fold(first.slice(0, -1))), 0);
+  assert.equal(earnedQuestXp(fold([...old, ...first, ...first])), 45);
+  assert.equal(earnedQuestXp(fold([...old, ...first, ...next])), 95);
+  assert.equal(earnedQuestXp(fold([...first, ...next, ...challengeEvents('sv', firstDay, false)])), 120);
+});
+
+test('adds two XP per known correct answer and lists only newly completed quest bonuses', () => {
+  const rewardDay = '2026-12-29';
+  const correct = Array.from({ length: 5 }, () => newEvent('sv', { ...attempt, date: rewardDay, correct: true }));
+  const wrong = newEvent('sv', { ...attempt, date: rewardDay, correct: false });
+  const unknown = newEvent('en', attempt);
+  const before = fold([...correct.slice(0, -1), wrong, unknown]);
+  const after = fold([...correct, wrong, unknown]);
+  const rewards = newQuestRewards('sv', rewardDay, before.sv, after.sv);
+  assert.equal(profileXp(before), 8);
+  assert.equal(profileXp(after), 30);
+  assert.deepEqual(rewards.map(({ title, xp }) => [title, xp]), [['Svara rätt på 5 frågor', 20]]);
+  assert.deepEqual(newQuestRewards('sv', rewardDay, after.sv, after.sv), []);
+  assert.deepEqual(xpLevel(99), { level: 1, levelXp: 99 });
+  assert.deepEqual(xpLevel(100), { level: 2, levelXp: 0 });
+});
+
+test('renders the round score, earned XP, bonuses, and level-up separately', () => {
+  const props = { language: 'sv', total: 5, difficulty: 'Lätt', rewards: [], totalXp: 95 };
+  const perfect = renderToStaticMarkup(createElement(RoundResult, {
+    ...props, score: 5, answerXp: 10, newRecord: true, totalXp: 125,
+    rewards: [{ key: 'today:0', title: 'Svara rätt på 5 frågor', xp: 20 }],
+  }));
+  assert.match(perfect, /Felfri omgång!/);
+  assert.match(perfect, /<strong>5<\/strong><span> \/ 5<\/span>/);
+  assert.match(perfect, /Nytt personbästa/);
+  assert.match(perfect, /Rätta svar <\/span>\+10 XP/);
+  assert.match(perfect, /Svara rätt på 5 frågor<\/dt><dd>\+20 XP/);
+  assert.match(perfect, /Nivå 2 nådd!/);
+  const missed = renderToStaticMarkup(createElement(RoundResult, { ...props, score: 0, answerXp: 0 }));
+  assert.match(missed, /Omgång klar/);
+  assert.match(missed, /Rätta svar <\/span>0 XP/);
+  assert.doesNotMatch(missed, /round-quest-rewards/);
+  assert.doesNotMatch(missed, /round-confetti|Nytt personbästa|nådd!/);
 });
 
 test('shows saved daily answers after reopening and handles older results without answers', () => {
@@ -224,6 +359,40 @@ test('keeps unsynced changes scoped to their account and clears acknowledged eve
   const cache = readCloud('first-account');
   assert.deepEqual(cloudOutbox('first-account', cache), []);
   assert.equal(visibleProgress(cache.projection).en.completed, 1);
+});
+
+test('stores a completed round together and replays its answers and score only once for a guest', () => {
+  storage.clear();
+  const round = [
+    newEvent('en', { ...attempt, correct: true }),
+    newEvent('en', { ...attempt, exercise: 'assertion', correct: false, quiz: { level: 'Level 1:5', score: 1 } }),
+  ];
+  assert.equal(visibleProgress(guestProjection()).en.completed, 0);
+  assert.equal(writeGuestRound(round), true);
+  assert.equal(writeGuestRound(round), false);
+  assert.equal(storage.size, 1);
+  const history = visibleProgress(guestProjection()).en;
+  assert.equal(history.completed, 2);
+  assert.equal(history.byMode[`correct:${date}`], 1);
+  assert.equal(history.bestQuiz['Level 1:5'], 1);
+});
+
+test('sync keeps a completed round together and removes its queue entry after acknowledgement', () => {
+  storage.clear();
+  const accountId = 'round-account';
+  const round = [
+    newEvent('sv', { ...attempt, correct: true }),
+    newEvent('sv', { ...attempt, exercise: 'sv-styrka', correct: true }),
+  ];
+  assert.equal(writeCloudRound(accountId, round), true);
+  assert.deepEqual(cloudOutboxGroups(accountId, readCloud(accountId)), [round]);
+  assert.deepEqual(cloudOutboxGroups('other-account', readCloud('other-account')), []);
+  const cache = saveCloud(accountId, {
+    cursor: 2, projection: round.reduce(applyProgressEvent, emptyProjection()), acknowledged: round.map(event => event.id),
+  });
+  assert.deepEqual(cloudOutbox(accountId, cache), []);
+  assert.equal(storage.size, 1);
+  assert.equal(visibleProgress(cache.projection).sv.completed, 2);
 });
 
 test('preserves retired attempts and review schedules when replaying saved history', () => {

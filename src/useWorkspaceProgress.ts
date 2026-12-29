@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { applyProgressEvent, emptyProjection, parseEvent, visibleProgress, type ProgressEvent } from './progress-events';
 import {
-  cloudOutbox, guestProjection, isProgressKey, readCloud, saveCloud, writeCloudEvent, writeGuest,
+  cloudCacheVersion, cloudOutbox, cloudOutboxGroups, guestProjection, isProgressKey, readCloud, saveCloud,
+  writeCloudEvent, writeCloudRound, writeGuest, writeGuestRound,
 } from './progress-storage';
 import { supabase } from './supabase';
 
@@ -33,19 +34,24 @@ export function useWorkspaceProgress(userId?: string) {
       while (requested.current && active.current) {
         requested.current = false;
         let next = readCloud(userId);
-        const pending = cloudOutbox(userId, next);
-        const acknowledged = new Set(pending.map(event => event.id));
+        const pending = cloudOutboxGroups(userId, next);
+        // Replay older caches to recover correct-answer counts without clearing offline progress.
+        if (next.version !== cloudCacheVersion) {
+          next = { ...next, cursor: 0, projection: emptyProjection(), version: cloudCacheVersion };
+        }
+        const acknowledged = new Set(pending.flat().map(event => event.id));
         let batch: ProgressEvent[] = [];
         let bytes = 2;
-        for (const event of pending) {
-          const size = new TextEncoder().encode(JSON.stringify(event)).length + 1;
-          if (batch.length >= 100 || (batch.length && bytes + size > 200_000)) {
+        const encoder = new TextEncoder();
+        for (const group of pending) {
+          const size = group.reduce((sum, event) => sum + encoder.encode(JSON.stringify(event)).length + 1, 0);
+          if (batch.length && (batch.length + group.length > 100 || bytes + size > 200_000)) {
             await uploadProgress(userId, batch);
             if (!active.current) return;
             batch = [];
             bytes = 2;
           }
-          batch.push(event);
+          batch.push(...group);
           bytes += size;
         }
         if (batch.length) {
@@ -103,11 +109,27 @@ export function useWorkspaceProgress(userId?: string) {
       writeCloudEvent(userId, event);
       setCache(readCloud(userId));
       void sync();
-    } else if (writeGuest(event)) {
+    } else {
+      if (!writeGuest(event)) return;
       setGuest(current => applyProgressEvent(current, event));
     }
   }
 
+  function commitRound(attempts: ProgressEvent[]) {
+    const at = Date.now();
+    const round = attempts.map(event => ({ ...event, at }));
+    const inserted = userId ? writeCloudRound(userId, round) : writeGuestRound(round);
+    if (!inserted) return progress;
+    if (userId) {
+      setCache(readCloud(userId));
+      void sync();
+    } else {
+      setGuest(current => round.reduce(applyProgressEvent, current));
+    }
+    return visibleProgress(round.reduce(applyProgressEvent, projection));
+  }
+
   const projection = userId && cache ? cloudOutbox(userId, cache).reduce(applyProgressEvent, cache.projection) : guest;
-  return { progress: visibleProgress(projection), dailyAttempts: projection.daily, dispatch, status, sync };
+  const progress = visibleProgress(projection);
+  return { progress, dailyAttempts: projection.daily, dispatch, commitRound, status, sync };
 }
