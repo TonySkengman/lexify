@@ -259,6 +259,42 @@ html[data-theme='dark'] [data-mode='daily'] {
   --mode-edge: #507f65;
 }
 
+@property --mode-pattern-phase {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 0;
+}
+
+/* Advance by one full repeat so the end and start of the loop render identically. */
+:is(.mode-card[data-mode='quiz'], .mode-entry-cover[data-mode='quiz'], [data-mode='quiz'] .mode-background)::before {
+  --pattern-offset: calc(var(--mode-pattern-phase, 0) * 23px);
+  --mode-pattern: repeating-linear-gradient(145deg,
+    currentColor var(--pattern-offset) calc(var(--pattern-offset) + 2px),
+    transparent calc(var(--pattern-offset) + 2px) calc(var(--pattern-offset) + 23px));
+}
+
+:is(.mode-card[data-mode='fill'], .mode-entry-cover[data-mode='fill'], [data-mode='fill'] .mode-background)::before {
+  --pattern-offset: calc(var(--mode-pattern-phase, 0) * -17px);
+  --mode-pattern: radial-gradient(circle, currentColor 2px, transparent 2.5px) 0 var(--pattern-offset) / 17px 17px;
+}
+
+:is(.mode-card[data-mode='reverse'], .mode-entry-cover[data-mode='reverse'], [data-mode='reverse'] .mode-background)::before {
+  --pattern-offset: calc(var(--mode-pattern-phase, 0) * 19px);
+  --mode-pattern: repeating-radial-gradient(circle at 75% 110%,
+    currentColor var(--pattern-offset) calc(var(--pattern-offset) + 2px),
+    transparent calc(var(--pattern-offset) + 2px) calc(var(--pattern-offset) + 19px));
+}
+
+:is(.daily-challenge, [data-mode='daily'] .mode-background)::before {
+  --pattern-offset: calc(var(--mode-pattern-phase, 0) * -144px);
+  --mode-pattern: repeating-linear-gradient(119deg,
+    transparent var(--pattern-offset) calc(var(--pattern-offset) + 48px),
+    color-mix(in srgb, currentColor 68%, transparent) calc(var(--pattern-offset) + 48px) calc(var(--pattern-offset) + 72px),
+    transparent calc(var(--pattern-offset) + 72px) calc(var(--pattern-offset) + 84px),
+    currentColor calc(var(--pattern-offset) + 84px) calc(var(--pattern-offset) + 92px),
+    transparent calc(var(--pattern-offset) + 92px) calc(var(--pattern-offset) + 144px));
+}
+
 .nav .nav-mode-icon,
 .mode-card .mode-icon,
 .mode-card .mode-arrow {
@@ -324,19 +360,15 @@ html[data-theme='dark'] [data-mode='daily'] {
 :is(.mode-card, .mode-entry-cover)::before {
   content: '';
   position: absolute;
-  inset: 0 0 0 23%;
+  inset: 0;
   z-index: -1;
+  background: var(--mode-pattern);
+  opacity: .17;
+}
+.mode-card::before {
+  inset-inline-start: 23%;
   opacity: .15;
   mask-image: linear-gradient(to right, transparent, #000 45%);
-}
-:is(.mode-card, .mode-entry-cover)[data-mode='quiz']::before {
-  background: repeating-linear-gradient(145deg, currentColor 0 2px, transparent 2px 23px);
-}
-:is(.mode-card, .mode-entry-cover)[data-mode='fill']::before {
-  background: radial-gradient(circle, currentColor 2px, transparent 2.5px) 0 0 / 17px 17px;
-}
-:is(.mode-card, .mode-entry-cover)[data-mode='reverse']::before {
-  background: repeating-radial-gradient(circle at 75% 110%, currentColor 0 2px, transparent 2px 19px);
 }
 .mode-card:hover,
 .mode-card:focus-visible { border-color: var(--mode-edge); }
@@ -361,6 +393,7 @@ html[data-theme='dark'] [data-mode='daily'] {
 
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
   .mode-card { transition: transform .18s ease-out, border-color .18s ease-out, box-shadow .18s ease-out; }
+  .mode-card:is(:hover, :focus-visible)::before { animation-play-state: running; }
   .mode-card:hover { transform: translateY(-3px); box-shadow: var(--mode-depth-shadow), 0 8px 18px #131c171c; }
   .mode-card .mode-arrow { transition: transform .18s ease-out; }
   .mode-card:hover .mode-arrow { transform: translateX(3px); }
@@ -408,9 +441,18 @@ html[data-theme='dark'] [data-mode='daily'] {
 .last-played-level { margin-inline-start: 8px; font-weight: 500; }
 
 @media (prefers-reduced-motion: no-preference) {
+  .mode-background:not([data-motion='off']) { animation: mode-background-in 300ms cubic-bezier(.2, .75, .3, 1) both; }
   .mode-entry { animation: mode-entry-open 300ms cubic-bezier(.2, .75, .3, 1) both; }
   .training-exercise { animation: mode-entry-open 240ms cubic-bezier(.2, .75, .3, 1) both; }
   .mode-entry-settings { animation: mode-entry-levels 220ms ease-out both; }
+  @keyframes mode-background-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @keyframes mode-pattern-drift {
+    from { --mode-pattern-phase: 0; }
+    to { --mode-pattern-phase: 1; }
+  }
   @keyframes mode-entry-open {
     from { opacity: .65; transform: translateY(9px) scale(.98); }
     to { opacity: 1; transform: translateY(0) scale(1); }
@@ -465,7 +507,86 @@ html[data-theme='dark'] [data-mode='daily'] {
 
 .app-shell[data-mode] {
   --mode-page-line: color-mix(in srgb, var(--mode-edge) 60%, var(--line));
-  background: linear-gradient(160deg, var(--mode-tint), color-mix(in srgb, var(--bg) 75%, var(--mode-tint)));
+}
+
+.app-shell[data-mode] .app-main {
+  position: relative;
+  isolation: isolate;
+}
+
+.mode-background {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  color: color-mix(in srgb, var(--mode-ink) 12%, transparent);
+  background-color: color-mix(in srgb, var(--mode-tint) 90%, var(--surface));
+}
+
+.mode-background::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--mode-pattern);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :is(.mode-card, .mode-background)::before {
+    animation: mode-pattern-drift 3s linear infinite;
+  }
+  .mode-card::before,
+  .mode-background[data-motion='off']::before { animation-play-state: paused; }
+  [data-mode='daily'] .mode-background::before { animation-duration: 18s; }
+}
+
+.app-shell[data-mode='daily'] .mode-background { color: color-mix(in srgb, var(--mode-ink) 8%, transparent); }
+.app-shell[data-mode] .app-main > footer { color: var(--mode-ink); }
+
+.background-motion-toggle {
+  position: fixed;
+  right: max(12px, env(safe-area-inset-right));
+  bottom: max(12px, env(safe-area-inset-bottom));
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--mode-page-line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--mode-ink);
+  font-size: 11px;
+  font-weight: 650;
+}
+.background-motion-toggle:hover { border-color: var(--mode-ink); }
+.background-motion-toggle .background-motion-track {
+  position: relative;
+  flex: none;
+  width: 28px;
+  height: 16px;
+  padding: 0;
+  border-radius: 999px;
+  background: var(--muted);
+}
+.background-motion-track::before {
+  content: '';
+  position: absolute;
+  inset: 3px auto auto 3px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--surface);
+}
+.background-motion-toggle[aria-checked='true'] .background-motion-track { background: var(--mode-ink); }
+.background-motion-toggle[aria-checked='true'] .background-motion-track::before { transform: translateX(12px); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .app-shell[data-mode] .app-main > footer { padding-bottom: max(52px, calc(40px + env(safe-area-inset-bottom))); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .background-motion-toggle { display: none; }
 }
 
 .app-shell[data-mode] .topbar {
@@ -537,6 +658,7 @@ html[data-theme='dark'] {
 }
 
 .answer-summary[data-result='correct'],
+.fill-gap[data-filled='true'][data-result='correct'],
 .quiz-choice[data-result='correct'] {
   background: var(--green-light);
   border-color: var(--focus);
@@ -544,6 +666,7 @@ html[data-theme='dark'] {
 }
 
 .answer-summary[data-result='incorrect'],
+.fill-gap[data-filled='true'][data-result='incorrect'],
 .quiz-choice[data-result='incorrect'] {
   background: var(--incorrect-bg);
   border-color: var(--incorrect-edge);
@@ -1032,15 +1155,27 @@ html:not([data-theme='dark']) .daily-word-status [data-mode='fill'] { color: #92
 }
 
 .daily-challenge {
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   justify-content: center;
   gap: 14px;
-  background:
-    linear-gradient(119deg, transparent 70%, #b9dfa315 70% 76%, transparent 76% 79%, #b9dfa31f 79% 81%, transparent 81%),
-    linear-gradient(105deg, #193d2d, #2e6448);
+  background: linear-gradient(105deg, #193d2d, #2e6448);
   color: #fff;
+}
+
+.daily-challenge::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  color: var(--challenge-ink, #b9dfa3);
+  background: var(--mode-pattern);
+  opacity: .10;
 }
 
 .daily-challenge-heading {
@@ -1178,6 +1313,7 @@ html[data-theme='dark'] .daily-challenge[data-complete='false'] {
   .round-result-xp { padding: 0; border: 0; }
 }
 .complete .daily-score { color: var(--ink); font-size: 18px; font-weight: 700; margin-bottom: 4px; }
+.complete .daily-bonus-earned { margin-bottom: 8px; }
 .daily-review {
   margin: 0 auto;
   padding: 14px 16px;

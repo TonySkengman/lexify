@@ -13,7 +13,7 @@ import { displayName, greetingPeriod } from './greetings';
 import { LanguagePicker } from './LanguagePicker';
 import { OverviewGreeting } from './OverviewGreeting';
 import { ProfileXpHistory } from './ProfileXpHistory';
-import { dailyGoal, dailyItems, dailyWordItem, practiceItems, quizItems, weakWordItems, type PracticeItem } from './practice';
+import { dailyChallengeSize, dailyItems, dailyWordItem, practiceItems, quizItems, weakWordItems, type PracticeItem } from './practice';
 import { dateKey, reviewAnswer, streak } from './progress';
 import { dailyResponseLimit, newEvent, type ProgressEvent } from './progress-events';
 import { profileXp, profileXpByDate, xpLevel, xpPerCorrectAnswer, xpPerCorrectBonus, xpPerLevel } from './profile-xp';
@@ -25,6 +25,8 @@ import { useVocabulary } from './useVocabulary';
 import { DailyWordQuest, WordOfTheDay } from './WordOfTheDay';
 import { useWorkspaceProgress } from './useWorkspaceProgress';
 import './styles.css';
+
+const dailyPracticeGoal = 5;
 
 type View = 'home' | 'collection' | 'daily' | 'weak' | 'account' | Mode;
 type Destination = View | { language: Language };
@@ -76,9 +78,10 @@ function App() {
 }
 
 function Workspace({ user, language, onLanguageChange }: { user: User | null; language: Language; onLanguageChange: (language: Language) => void }) {
-  const { progress: allProgress, dailyAttempts, dailyBonuses, dispatch, commitRound, status, sync } = useWorkspaceProgress(user?.id);
+  const { progress: allProgress, dailyAttempts, dailyBonuses, dailyBonusEarned, dispatch, commitRound, status, sync } = useWorkspaceProgress(user?.id);
   const bank = useVocabulary(language);
   const [dark, setDark] = useState(() => preference('lexify-theme') === 'dark');
+  const [backgroundMotion, setBackgroundMotion] = useState(() => preference('lexify-background-motion') !== 'off');
   const [soundEnabled, setSoundEnabled] = useState(() => preference('lexify-answer-sound') !== 'off');
   const [autoPronunciation, setAutoPronunciation] = useState(() => preference('lexify-auto-pronunciation') === 'on');
   const [readSelectedWord, setReadSelectedWord] = useState(() => preference('lexify-read-selected-word') === 'on');
@@ -149,8 +152,8 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
   const earlierExercises = progress.completed - modeCounts.reduce((total, mode) => total + mode.count, 0);
   const weakItems = weakWordItems(language, progress, today, bank);
   const todayCount = progress.byMode[`day:${today}`] ?? 0;
-  const dailyCompleted = Math.min(dailyGoal, progress.challenges[today] ?? 0);
-  const dailyFinished = dailyCompleted === dailyGoal;
+  const dailyCompleted = Math.min(dailyChallengeSize, progress.challenges[today] ?? 0);
+  const dailyFinished = dailyCompleted === dailyChallengeSize;
   const totalXp = profileXp(allProgress, dailyBonuses);
   const { level, levelXp } = xpLevel(totalXp);
   const levelXpWidth = `${levelXp / xpPerLevel * 100}%`;
@@ -293,7 +296,7 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
 
     const review = item.mode === 'reverse' ? reviewAnswer(progress.saved[item.id], correct, now) : undefined;
     const challenge = next.kind === 'daily'
-      ? { date: next.date, question: next.index, response: response.trim().slice(0, dailyResponseLimit) }
+      ? { date: next.date, question: next.index, total: next.items.length, response: response.trim().slice(0, dailyResponseLimit) }
       : undefined;
     const eventId = challenge ? `daily:${language}:${challenge.date}:${challenge.question}` : undefined;
     if (!challenge || (progress.challenges[challenge.date] ?? 0) < challenge.question) {
@@ -327,17 +330,21 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
   const visibleWords = saved.filter(word => `${word.term} ${word.definition}`.toLocaleLowerCase(language).includes(search.trim().toLocaleLowerCase(language)));
   const dailyAction = dailyFinished ? copy.viewDailyResult : dailyCompleted ? copy.continueChallenge : copy.startChallenge;
   const accountCard = <Account user={user} language={language} status={status} onSync={() => { void sync(); }} />;
-  return <div className="app-shell" data-mode={view === 'daily' ? 'daily' : activeMode?.id} data-mode-entry={activeMode && !session ? true : undefined}>
+  const pageMode = view === 'daily' ? 'daily' : activeMode?.id;
+  return <div className="app-shell" data-mode={pageMode} data-mode-entry={activeMode && !session ? true : undefined}>
     <aside className="sidebar">
       <button className="brand" onClick={() => navigate('home')}><span className="brand-mark">L<span>.</span></span><span>Lexify<small>{copy.tagline}</small></span></button>
       <nav aria-label={copy.mainNavigation}>
-        <div className="nav-caption">{copy.workspace}</div>
+        <div className="nav-caption">{copy.startSection}</div>
         <button className={view === 'home' ? 'nav active' : 'nav'} onClick={() => navigate('home')}><span aria-hidden="true">⌂</span>{copy.overview}</button>
         <button className={view === 'daily' ? 'nav active' : 'nav'} onClick={() => navigate('daily')} aria-description={dailyFinished ? copy.dailyFinished : undefined}>
           <span aria-hidden="true">✦</span>{copy.dailyChallenge}
           {dailyFinished && <span className="nav-check" aria-hidden="true">✓</span>}
         </button>
-        <button className={view === 'collection' ? 'nav active' : 'nav'} onClick={() => navigate('collection')}><span aria-hidden="true">▤</span>{copy.vocabulary} <small>{saved.length}</small></button>
+        <button className={view === 'collection' ? 'nav active' : 'nav'} onClick={() => navigate('collection')}>
+          <span aria-hidden="true">▤</span>{copy.vocabulary}
+          {saved.length > 0 && <small>{saved.length}</small>}
+        </button>
         <div className="nav-caption training-caption">{copy.training}</div>
         {modes.map(mode => <button key={mode.id} className={view === mode.id ? 'nav active' : 'nav'} data-mode={mode.id}
           aria-current={view === mode.id ? 'page' : undefined} onClick={() => navigate(mode.id)}>
@@ -368,6 +375,7 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
       </div>
     </aside>
     <main className="app-main">
+      {pageMode && <div key={pageMode} className="mode-background" data-motion={backgroundMotion ? undefined : 'off'} aria-hidden="true" />}
       <header className="topbar">
         <div><span className="crumb">Lexify / </span>{pageTitle}</div>
         <time className="topbar-date" dateTime={today}>
@@ -392,13 +400,13 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
         {view === 'home' && <>
           <div className="overview-daily">
             <WordOfTheDay language={language} date={today} />
-            <section className="daily-challenge" data-complete={dailyFinished} aria-labelledby="daily-challenge-heading">
+            <section className="daily-challenge" data-mode="daily" data-complete={dailyFinished} aria-labelledby="daily-challenge-heading">
               <div className="daily-challenge-heading">
                 <span className="daily-challenge-icon" aria-hidden="true">{dailyFinished ? '✓' : '↯'}</span>
                 <div>
                   <h2 id="daily-challenge-heading">{copy.dailyChallenge}</h2>
                   <p>
-                    {dailyFinished ? copy.dailyFinished : dailyCompleted ? copy.dailyProgress(dailyCompleted, dailyGoal) : copy.dailyDescription}
+                    {dailyFinished ? copy.dailyFinished : dailyCompleted ? copy.dailyProgress(dailyCompleted, dailyChallengeSize) : copy.dailyDescription(dailyChallengeSize)}
                   </p>
                 </div>
               </div>
@@ -486,9 +494,9 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
               </div>
               <div>
                 <dt>{copy.dailyGoal}</dt>
-                <dd><strong>{todayCount}<small> / {dailyGoal}</small></strong>
-                  <div className="meter" aria-hidden="true"><div style={{ width: `${Math.min(100, todayCount / dailyGoal * 100)}%` }} /></div>
-                  <p>{todayCount >= dailyGoal ? copy.dailyGoalReached : copy.dailyGoalRemaining(dailyGoal - todayCount)}</p>
+                <dd><strong>{todayCount}<small> / {dailyPracticeGoal}</small></strong>
+                  <div className="meter" aria-hidden="true"><div style={{ width: `${Math.min(100, todayCount / dailyPracticeGoal * 100)}%` }} /></div>
+                  <p>{todayCount >= dailyPracticeGoal ? copy.dailyGoalReached : copy.dailyGoalRemaining(dailyPracticeGoal - todayCount)}</p>
                 </dd>
               </div>
             </dl>
@@ -576,6 +584,7 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
             dispatch(newEvent(language, {
               type: 'attempt', mode: 'daily-word-bonus', bonusMode: bonus.item.mode, exercise: bonus.item.id,
               date: bonus.date, correct,
+              challengeDate: session.kind === 'daily' ? session.date : undefined,
             }, `daily-word-bonus:${language}:${bonus.date}:${bonus.item.mode}`));
           }}
           onContinue={() => {
@@ -590,7 +599,8 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
           <span className="mode-icon" aria-hidden="true">✓</span>
           <h2>{copy.dailyComplete}</h2>
           <DailyChallengeResult key={session.date} items={session.items} language={language} date={session.date}
-            attempts={dailyAttempts[language]} finishedHere={Boolean(session.finishedHere)} />
+            attempts={dailyAttempts[language]} finishedHere={Boolean(session.finishedHere)}
+            bonusEarned={dailyBonusEarned?.[language][session.date]} />
         </section> : <section className="exercise-card complete round-result">
           <RoundResult language={language} score={session.score} total={session.items.length}
             difficulty={session.kind === 'weak' ? undefined : session.kind === 'quiz' && session.retry ? copy.missedWords : copy.levels[session.level.name]}
@@ -630,7 +640,16 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
           } : undefined}
           onEnd={endSession} onAdvance={advance} />}
       </div>
-      <footer>Lexify <span>·</span> {copy.tagline}</footer>
+      <footer>
+        Lexify <span>·</span> {copy.tagline}
+        {pageMode && <button className="background-motion-toggle" type="button" role="switch" aria-checked={backgroundMotion} onClick={() => {
+          const enabled = !backgroundMotion;
+          setBackgroundMotion(enabled);
+          remember('lexify-background-motion', enabled ? 'on' : 'off');
+        }}>
+          {copy.backgroundMotion}<span className="background-motion-track" aria-hidden="true" />
+        </button>}
+      </footer>
     </main>
     {exitDestination && <ExitExerciseDialog language={language} onContinue={() => setExitDestination(null)}
       onExit={() => {

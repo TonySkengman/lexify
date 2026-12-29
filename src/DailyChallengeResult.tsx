@@ -1,12 +1,14 @@
 import type { Language } from './content';
 import type { PracticeItem } from './practice';
 import type { DailyAttempts } from './progress-events';
+import { xpPerCorrectBonus } from './profile-xp';
 import { RoundCelebration } from './RoundCelebration';
 import { translations } from './translations';
 
 type Props = {
   items: PracticeItem[]; language: Language; date: string; attempts: DailyAttempts;
   finishedHere: boolean;
+  bonusEarned?: boolean;
 };
 
 export function dailyAnswers(items: PracticeItem[], date: string, attempts: DailyAttempts) {
@@ -16,7 +18,7 @@ export function dailyAnswers(items: PracticeItem[], date: string, attempts: Dail
   });
 }
 
-export function DailyChallengeResult({ items, language, date, attempts, finishedHere }: Props) {
+export function DailyChallengeResult({ items, language, date, attempts, finishedHere, bonusEarned }: Props) {
   const copy = translations[language];
   const review = copy.dailyReview;
   const answers = dailyAnswers(items, date, attempts);
@@ -26,6 +28,7 @@ export function DailyChallengeResult({ items, language, date, attempts, finished
   return <>
     {hasScore && <RoundCelebration language={language} score={score} total={items.length} animate={finishedHere} />}
     <p className="daily-score">{hasScore ? copy.quizResult(score, items.length) : review.scoreUnavailable}</p>
+    {bonusEarned && <p className="daily-bonus-earned"><span className="round-answer-xp">{review.bonus} +{xpPerCorrectBonus} XP</span></p>}
     <p>{copy.dailyResult}</p>
     <details className="daily-review">
       <summary><span>{review.show}</span><span>{review.hide}</span></summary>

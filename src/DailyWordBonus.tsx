@@ -46,7 +46,8 @@ export function DailyWordBonus({ language, item, onAnswer, onContinue }: Props) 
     <p className="instruction">{copy.modes[fill ? 'fill' : 'reverse'].instruction}</p>
     <p id={prompt} lang={language}>{blank ? <>
       {beforeBlank}
-      <span className="fill-gap" data-filled={Boolean(answer)}>
+      <span className="fill-gap" data-filled={Boolean(answer)}
+        data-result={result === null ? undefined : result ? 'correct' : 'incorrect'}>
         {answer ? wordInBlank(answer, beforeBlank, language) : <span className="sr-only">{copy.exercise.blankWord}</span>}
       </span>
       {item.prompt.slice(blank.index + blank[0].length)}

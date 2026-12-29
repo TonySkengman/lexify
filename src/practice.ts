@@ -155,8 +155,8 @@ export function practiceItems(mode: Exclude<Mode, 'quiz'>, language: Language, w
   return [...due, ...candidates.filter(word => !isDue(word))].slice(0, size).map(reverseItem);
 }
 
-const dailyModes: Mode[] = ['quiz', 'fill', 'reverse', 'quiz', 'fill'];
-export const dailyGoal = dailyModes.length;
+const dailyModes: Mode[] = ['quiz', 'fill', 'reverse', 'quiz', 'fill', 'reverse', 'quiz', 'reverse', 'quiz', 'fill'];
+export const dailyChallengeSize = dailyModes.length;
 
 export function dailyItems(language: Language, date: string) {
   const day = Math.floor(Date.parse(date) / 86_400_000);

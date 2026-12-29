@@ -1,6 +1,5 @@
 import { modes, type Language } from './content';
-import { dailyGoal } from './practice';
-import { dailyModeKey, type LanguageProgress, type Progress } from './progress';
+import { dailyModeKey, legacyDailyChallengeSize, type LanguageProgress, type Progress } from './progress';
 import { translations } from './translations';
 
 // Keep the rotation and rewards stable for dates that already count toward profile XP.
@@ -29,7 +28,7 @@ function questProgress(date: string, progress: LanguageProgress) {
   const modeCount = (id: string) => progress.byMode[dailyModeKey(date, id)] ?? 0;
   const practiceKey = practice.kind === 'answered' ? `day:${date}` : `correct:${date}`;
   const activityCount = activity.kind === 'challenge'
-    ? Number((progress.challenges[date] ?? 0) >= dailyGoal)
+    ? Number((progress.challenges[date] ?? 0) >= (progress.challengeGoals?.[date] ?? legacyDailyChallengeSize))
     : modes.filter(({ id }) => modeCount(id) > 0).length;
 
   return {

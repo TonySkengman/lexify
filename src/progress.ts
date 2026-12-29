@@ -1,6 +1,7 @@
 import type { Language } from './content';
 
 export type Review = { due: string; interval: number };
+export const legacyDailyChallengeSize = 5;
 export type LanguageProgress = {
   completed: number;
   days: string[];
@@ -10,6 +11,7 @@ export type LanguageProgress = {
   misses: Record<string, number>;
   bestQuiz: Record<string, number>;
   challenges: Record<string, number>;
+  challengeGoals?: Record<string, number>;
 };
 export type Progress = Record<Language, LanguageProgress>;
 

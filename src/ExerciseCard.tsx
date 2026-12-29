@@ -121,7 +121,8 @@ export function ExerciseCard({
         </div>
       : <h2 className="prompt" lang={language}>{blank ? <>
           {sentenceBeforeBlank}
-          <span ref={gap} className="fill-gap" data-filled={Boolean(selectedChoice)}>
+          <span ref={gap} className="fill-gap" data-filled={Boolean(selectedChoice)}
+            data-result={revealed ? (correct ? 'correct' : 'incorrect') : undefined}>
             {wordInGap ?? <span className="sr-only">{copy.blankWord}</span>}
           </span>
           {item.prompt.slice(blank.index + blank[0].length)}

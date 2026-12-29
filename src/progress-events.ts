@@ -1,11 +1,12 @@
 import { modes, roundSizes, type Language, type Mode } from './content';
-import { dailyModeKey, emptyProgress, recordAttempt, type LanguageProgress, type Progress, type Review } from './progress';
+import { dailyChallengeSize } from './practice';
+import { dailyModeKey, emptyProgress, legacyDailyChallengeSize, recordAttempt, type LanguageProgress, type Progress, type Review } from './progress';
 
 // Guest and account event logs still contain attempts from retired modes.
 const retiredModes = ['elevate', 'simplify', 'articulate', 'vocabulary', 'recall'] as const;
 const storedModes = [...modes.map(mode => mode.id), ...retiredModes];
 export const dailyResponseLimit = 500;
-type Challenge = { date: string; question: number; response?: string };
+type Challenge = { date: string; question: number; response?: string; total?: number };
 type Attempt = {
   type: 'attempt'; mode: Mode | typeof retiredModes[number]; exercise: string; date: string;
   correct?: boolean;
@@ -16,6 +17,7 @@ type Attempt = {
 // Keep bonus answers in the attempt log under a distinct mode so older clients skip them.
 type BonusAttempt = {
   type: 'attempt'; mode: 'daily-word-bonus'; bonusMode: Mode; exercise: string; date: string; correct: boolean;
+  challengeDate?: string;
 };
 type Action = Attempt | BonusAttempt | { type: 'word'; word: string; review: Review | null }
   | { type: 'schedule'; words: string[]; today: string } | { type: 'legacy'; progress: LanguageProgress };
@@ -28,6 +30,7 @@ type Projection = {
   practice: Progress;
   daily: Record<Language, DailyAttempts>;
   bonuses?: Record<Language, DailyBonuses>;
+  dailyBonusEarned?: Record<Language, Partial<Record<string, true>>>;
   words: Record<Language, Record<string, Review | null>>;
 };
 
@@ -90,7 +93,12 @@ export function applyProgressEvent(projection: Projection, event: ProgressEvent)
     const previous = bonuses[language][key];
     if (previous === 'correct' || previous === 'incorrect') return projection;
     const result = event.correct ? 'correct' : 'incorrect';
-    return { ...projection, bonuses: { ...bonuses, [language]: { ...bonuses[language], [key]: result } } };
+    const next = { ...projection, bonuses: { ...bonuses, [language]: { ...bonuses[language], [key]: result } } };
+    if (event.correct && event.challengeDate) {
+      const earned = projection.dailyBonusEarned ?? { en: {}, sv: {} };
+      next.dailyBonusEarned = { ...earned, [language]: { ...earned[language], [event.challengeDate]: true } };
+    }
+    return next;
   }
 
   const practice = projection.practice[language];
@@ -136,8 +144,13 @@ export function visibleProgress(projection: Projection): Progress {
     const byMode = { ...base.byMode };
     for (const [key, count] of Object.entries(practice.byMode)) byMode[key] = (byMode[key] ?? 0) + count;
     let completed = base.completed + practice.completed;
+    const challengeGoals: Record<string, number> = {};
     for (const attempt of Object.values(projection.daily[language])) {
       if (!attempt) continue;
+      // The fifth answer records whether this round used the longer format. Older rounds retain their earned XP.
+      if (attempt.challenge.question === legacyDailyChallengeSize && attempt.challenge.total === dailyChallengeSize) {
+        challengeGoals[attempt.challenge.date] = dailyChallengeSize;
+      }
       const modeDay = dailyModeKey(attempt.date, attempt.mode);
       byMode[modeDay] = (byMode[modeDay] ?? 0) + 1;
       if (attempt.correct) {
@@ -152,7 +165,8 @@ export function visibleProgress(projection: Projection): Progress {
     }
     return { completed, byMode, saved, days: [...new Set([...base.days, ...practice.days])],
       seen: maxValues(base.seen, practice.seen), misses: practice.misses ?? {}, bestQuiz: maxValues(base.bestQuiz, practice.bestQuiz),
-      challenges: maxValues(base.challenges, practice.challenges) };
+      challenges: maxValues(base.challenges, practice.challenges),
+      ...(Object.keys(challengeGoals).length > 0 && { challengeGoals }) };
   }
   return { en: languageProgress('en'), sv: languageProgress('sv') };
 }
@@ -200,7 +214,8 @@ export function parseEvent(value: unknown): ProgressEvent | null {
     safeString(event.exercise) && dateString(event.date) && typeof event.correct === 'boolean') {
     const mode = modes.find(mode => mode.id === event.bonusMode);
     if (mode) return { ...base, type: 'attempt', mode: 'daily-word-bonus', bonusMode: mode.id,
-      exercise: event.exercise, date: event.date, correct: event.correct };
+      exercise: event.exercise, date: event.date, correct: event.correct,
+      ...(dateString(event.challengeDate) && { challengeDate: event.challengeDate }) };
   }
   const mode = storedModes.find(mode => mode === event.mode);
   if (event.type !== 'attempt' || !mode || !safeString(event.exercise) || !dateString(event.date)) return null;
@@ -209,8 +224,9 @@ export function parseEvent(value: unknown): ProgressEvent | null {
   const challenge = object(event.challenge);
   const quiz = object(event.quiz);
   const review = object(event.review);
-  if (dateString(challenge.date) && integer(challenge.question) && challenge.question > 0 && challenge.question <= 5) {
+  if (dateString(challenge.date) && integer(challenge.question) && challenge.question > 0 && challenge.question <= dailyChallengeSize) {
     attempt.challenge = { date: challenge.date, question: challenge.question };
+    if (challenge.total === dailyChallengeSize) attempt.challenge.total = challenge.total;
     if (typeof challenge.response === 'string') attempt.challenge.response = challenge.response.trim().slice(0, dailyResponseLimit);
   }
   if (safeString(quiz.level) && integer(quiz.score)) {

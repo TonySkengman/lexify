@@ -247,13 +247,18 @@ test('chooses stable daily quests that rotate across dates and share goals acros
 test('counts distinct training modes once and marks the Daily Challenge only when finished', () => {
   const tomorrow = '2026-12-14';
   const dailyEvents = dailyItems('en', date).map((item, index) => newEvent('en', {
-    ...attempt, mode: item.mode, exercise: item.id, challenge: { date, question: index + 1 },
+    ...attempt, mode: item.mode, exercise: item.id, challenge: { date, question: index + 1, total: 10 },
   }));
-  const incomplete = fold(dailyEvents.slice(0, -1)).en;
-  const done = fold(dailyEvents).en;
+  const parsedEvents = dailyEvents.map(parseEvent);
+  const halfway = fold(parsedEvents.slice(0, 5)).en;
+  const incomplete = fold(parsedEvents.slice(0, -1)).en;
+  const done = fold(parsedEvents).en;
+  assert.equal(halfway.challenges[date], 5);
+  assert.equal(dailyQuests('en', date, halfway)[2].current, 0);
+  assert.equal(done.challenges[date], 10);
   assert.deepEqual(dailyQuests('en', date, incomplete)[2], { title: 'Complete the Daily Challenge', current: 0, target: 1, xp: 25 });
   assert.deepEqual(dailyQuests('en', date, done)[2], { title: 'Complete the Daily Challenge', current: 1, target: 1, xp: 25 });
-  assert.equal(dailyQuests('en', date, done)[1].current, 2);
+  assert.equal(dailyQuests('en', date, done)[1].current, 3);
   assert.equal(dailyQuests('en', tomorrow, done)[2].current, 0);
 
   const next = fold([
@@ -271,13 +276,16 @@ test('awards each completed quest once per language and date and keeps its XP af
   const firstDay = '2026-12-29';
   const nextDay = '2026-12-30';
   const challengeEvents = (language, date, correct) => dailyItems(language, date).map((item, index) => newEvent(language, {
-    ...attempt, date, correct, mode: item.mode, exercise: item.id, challenge: { date, question: index + 1 },
+    ...attempt, date, correct, mode: item.mode, exercise: item.id, challenge: { date, question: index + 1, total: 10 },
   }));
   const old = challengeEvents('en', '2026-12-28', true);
   const first = challengeEvents('en', firstDay, true);
   const next = Array.from({ length: 15 }, () => newEvent('en', { ...attempt, date: nextDay }));
   assert.equal(earnedQuestXp(fold(old)), 0);
-  assert.equal(earnedQuestXp(fold(first.slice(0, -1))), 0);
+  assert.equal(earnedQuestXp(fold(first.slice(0, -1))), 20);
+  const legacy = first.slice(0, 5).map(event => ({ ...event, challenge: { ...event.challenge, total: undefined } }));
+  assert.equal(earnedQuestXp(fold(legacy.map(parseEvent))), 45);
+  assert.equal(earnedQuestXp(fold([...legacy, ...first.slice(5)].map(parseEvent))), 45);
   assert.equal(earnedQuestXp(fold([...old, ...first, ...first])), 45);
   assert.equal(earnedQuestXp(fold([...old, ...first, ...next])), 95);
   assert.equal(earnedQuestXp(fold([...first, ...next, ...challengeEvents('sv', firstDay, false)])), 120);
@@ -350,7 +358,7 @@ test('shows saved daily answers after reopening and handles older results withou
   storage.clear();
   const language = 'sv';
   const items = dailyItems(language, date);
-  assert.equal(items.length, 5);
+  assert.equal(items.length, 10);
   for (const [index, item] of items.entries()) {
     const question = index + 1;
     const event = newEvent(language, {
@@ -362,11 +370,11 @@ test('shows saved daily answers after reopening and handles older results withou
   const props = { items, language, date };
   const attempts = guestProjection().daily[language];
   const result = renderToStaticMarkup(createElement(DailyChallengeResult, { ...props, attempts }));
-  assert.match(result, /Du fick 4 av 5 rätt/);
+  assert.match(result, /Du fick 9 av 10 rätt/);
   assert.match(result, /<details /);
   assert.match(result, /Visa facit/);
   assert.match(result, /mitt svar, åäö!/);
-  assert.equal((result.match(/<li data-correct="true">/g) ?? []).length, 4);
+  assert.equal((result.match(/<li data-correct="true">/g) ?? []).length, 9);
   assert.equal((result.match(/<li data-correct="false">/g) ?? []).length, 1);
   assert.doesNotMatch(result, /Bonusfråga · Dagens ord/);
 
@@ -374,14 +382,14 @@ test('shows saved daily answers after reopening and handles older results withou
   const first = attempts[firstKey];
   const legacyAttempts = { ...attempts, [firstKey]: { ...first, challenge: { date, question: 1 } } };
   const legacy = renderToStaticMarkup(createElement(DailyChallengeResult, { ...props, attempts: legacyAttempts }));
-  assert.match(legacy, /Du fick 4 av 5 rätt/);
+  assert.match(legacy, /Du fick 9 av 10 rätt/);
   assert.match(legacy, /Svaret saknas/);
 
   const correctLegacyAttempts = Object.fromEntries(Object.entries(attempts).map(([key, event]) => [
     key, { ...event, correct: true, challenge: { date, question: event.challenge.question } },
   ]));
   const correctLegacy = renderToStaticMarkup(createElement(DailyChallengeResult, { ...props, attempts: correctLegacyAttempts }));
-  assert.match(correctLegacy, /Du fick 5 av 5 rätt/);
+  assert.match(correctLegacy, /Du fick 10 av 10 rätt/);
   assert.doesNotMatch(correctLegacy, /Svaret saknas/);
   for (const item of items) {
     assert.ok(correctLegacy.includes(`<dt>Ditt svar</dt><dd>${item.answer}</dd>`));
@@ -389,9 +397,43 @@ test('shows saved daily answers after reopening and handles older results withou
 
   const missing = renderToStaticMarkup(createElement(DailyChallengeResult, { ...props, attempts: {} }));
   assert.match(missing, /Resultatet saknas/);
-  assert.doesNotMatch(missing, /0 av 5 rätt/);
+  assert.doesNotMatch(missing, /0 av 10 rätt/);
   assert.doesNotMatch(missing, /data-correct=/);
   assert.match(missing, /Rätt svar/);
+  storage.clear();
+});
+
+test('shows earned bonus XP on a reopened challenge without changing its score', () => {
+  storage.clear();
+  const language = 'sv';
+  const items = dailyItems(language, date);
+  const { mode: bonusMode } = items.at(-1);
+  for (const [index, item] of items.entries()) {
+    writeGuest(newEvent(language, {
+      ...attempt, mode: item.mode, exercise: item.id, correct: false,
+      challenge: { date, question: index + 1 },
+    }, `daily:${language}:${date}:${index + 1}`));
+  }
+  const bonus = newEvent(language, {
+    type: 'attempt', mode: 'daily-word-bonus', bonusMode,
+    exercise: wordForDate(language, date).id, date, correct: true, challengeDate: date,
+  }, `daily-word-bonus:${language}:${date}:${bonusMode}`);
+  const render = (projection) => renderToStaticMarkup(createElement(DailyChallengeResult, {
+    items, language, date, attempts: projection.daily[language], finishedHere: false,
+    bonusEarned: projection.dailyBonusEarned?.[language][date],
+  }));
+
+  const completed = guestProjection();
+  const fromPractice = applyProgressEvent(completed, { ...bonus, challengeDate: undefined });
+  const incorrect = applyProgressEvent(completed, { ...bonus, correct: false });
+  assert.doesNotMatch(render(fromPractice), /Bonus \+5 XP/);
+  assert.doesNotMatch(render(incorrect), /Bonus \+5 XP/);
+  assert.doesNotMatch(render(applyProgressEvent(fromPractice, bonus)), /Bonus \+5 XP/);
+
+  writeGuest(bonus);
+  const reopened = render(guestProjection());
+  assert.match(reopened, /Du fick 0 av 10 rätt/);
+  assert.match(reopened, /Bonus \+5 XP/);
   storage.clear();
 });
 
@@ -508,12 +550,12 @@ test('preserves retired attempts and review schedules when replaying saved histo
   assert.deepEqual(guest.saved, { nuance: next });
 });
 
-test('builds a repeatable five-question daily challenge from the active modes in both languages', () => {
+test('builds a repeatable ten-question daily challenge from the active modes in both languages', () => {
   for (const language of ['en', 'sv']) {
     const items = dailyItems(language, date);
     assert.deepEqual(dailyItems(language, date), items);
-    assert.deepEqual(items.map(item => item.mode), ['quiz', 'fill', 'reverse', 'quiz', 'fill']);
-    assert.equal(new Set(items.map(item => item.id)).size, 5);
+    assert.deepEqual(items.map(item => item.mode), ['quiz', 'fill', 'reverse', 'quiz', 'fill', 'reverse', 'quiz', 'reverse', 'quiz', 'fill']);
+    assert.equal(new Set(items.map(item => item.id)).size, 10);
     for (const item of items) {
       const word = wordBanks[language].find(word => word.id === item.id);
       assert.equal(item.answer, item.mode === 'quiz' ? word.definition : word.term);
