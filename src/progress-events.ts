@@ -1,6 +1,8 @@
+import { wordId } from './bilingual-practice';
 import { modes, roundSizes, type Language, type Mode } from './content';
 import { dailyChallengeSize } from './practice';
-import { dailyModeKey, emptyProgress, legacyDailyChallengeSize, recordAttempt, type LanguageProgress, type Progress, type Review } from './progress';
+import { answerXpAfterHints, xpPerCorrectAnswer } from './profile-xp';
+import { dailyModeKey, emptyProgress, legacyDailyChallengeSize, recordAttempt, type DailyBonuses, type LanguageProgress, type Progress, type Review } from './progress';
 
 // Guest and account event logs still contain attempts from retired modes.
 const retiredModes = ['elevate', 'simplify', 'articulate', 'vocabulary', 'recall'] as const;
@@ -10,6 +12,7 @@ type Challenge = { date: string; question: number; response?: string; total?: nu
 type Attempt = {
   type: 'attempt'; mode: Mode | typeof retiredModes[number]; exercise: string; date: string;
   correct?: boolean;
+  letterHints?: number;
   challenge?: Challenge;
   quiz?: { level: string; score: number };
   review?: { word: string; previous: Review; next: Review };
@@ -22,16 +25,29 @@ type BonusAttempt = {
 type Action = Attempt | BonusAttempt | { type: 'word'; word: string; review: Review | null }
   | { type: 'schedule'; words: string[]; today: string } | { type: 'legacy'; progress: LanguageProgress };
 export type ProgressEvent = Action & { id: string; language: Language; at: number };
-export type DailyAttempts = Partial<Record<string, Attempt & { challenge: Challenge }>>;
-// Older offline caches recorded completion without retaining correctness.
-export type DailyBonuses = Record<string, 'correct' | 'incorrect' | true>;
+export type DailyAttempts = Partial<Record<string, Attempt & { challenge: Challenge; id: string; language: Language; at: number }>>;
+
+export function dailyBonusKey(date: string, mode: Mode, challengeDate?: string) {
+  return challengeDate ? `${challengeDate}:challenge:${challengeDate}` : `${date}:${mode}`;
+}
+
+export function sharedDailyAttempts({ en, sv }: Record<Language, DailyAttempts>): DailyAttempts {
+  const shared = { ...en };
+  for (const [key, answer] of Object.entries(sv)) {
+    const previous = shared[key];
+    if (answer && (!previous || answer.at < previous.at)) shared[key] = answer;
+  }
+  return shared;
+}
+
 type Projection = {
   legacy: Progress;
   practice: Progress;
   daily: Record<Language, DailyAttempts>;
   bonuses?: Record<Language, DailyBonuses>;
   dailyBonusEarned?: Record<Language, Partial<Record<string, true>>>;
-  words: Record<Language, Record<string, Review | null>>;
+  reviews: Record<string, Review | null>;
+  misses: Record<string, number>;
 };
 
 function newProgressId() {
@@ -43,7 +59,7 @@ export function newEvent(language: Language, action: Action, id = newProgressId(
 }
 
 export function emptyProjection(): Projection {
-  return { legacy: emptyProgress(), practice: emptyProgress(), daily: { en: {}, sv: {} }, words: { en: {}, sv: {} } };
+  return { legacy: emptyProgress(), practice: emptyProgress(), daily: { en: {}, sv: {} }, reviews: {}, misses: {} };
 }
 
 function maxValues(first: Record<string, number>, second: Record<string, number>) {
@@ -65,31 +81,68 @@ function mergeLegacy(first: LanguageProgress, second: LanguageProgress): Languag
   };
 }
 
-function getReview(projection: Projection, language: Language, word: string) {
-  const words = projection.words[language];
-  return Object.hasOwn(words, word) ? words[word] : projection.legacy[language].saved[word];
+function importReviews(reviews: Projection['reviews'], saved: Projection['reviews'], mergeSnapshots = false) {
+  const merged = { ...reviews };
+  for (const [original, review] of Object.entries(saved)) {
+    const id = wordId(original);
+    const previous = merged[id];
+    // A late legacy import cannot override a live review or removal.
+    // When combining offline snapshots, retain active saves and the earliest due date.
+    if (previous === undefined || (mergeSnapshots && review && (!previous || review.due < previous.due))) {
+      merged[id] = review;
+    }
+  }
+  return merged;
+}
+
+// Old account snapshots must also work offline until the event log is replayed.
+export function upgradeProjection(projection: Projection & { words?: Record<Language, Projection['reviews']> }): Projection {
+  if (projection.reviews) return projection;
+  let reviews: Projection['reviews'] = {};
+  const misses: Record<string, number> = {};
+  for (const language of ['en', 'sv'] as const) {
+    reviews = importReviews(reviews, { ...projection.legacy[language].saved, ...projection.words?.[language] }, true);
+    for (const [original, count] of Object.entries(projection.practice[language].misses ?? {})) {
+      const id = wordId(original);
+      misses[id] = (misses[id] ?? 0) + count;
+    }
+  }
+  return { ...projection, reviews, misses };
+}
+
+function countCorrectAnswer(byMode: LanguageProgress['byMode'], { date, letterHints }: Attempt) {
+  const correctDay = `correct:${date}`;
+  byMode[correctDay] = (byMode[correctDay] ?? 0) + 1;
+  const penalty = xpPerCorrectAnswer - answerXpAfterHints(letterHints);
+  if (penalty > 0) {
+    const penaltyKey = `answer-xp-penalty:${date}`;
+    byMode[penaltyKey] = (byMode[penaltyKey] ?? 0) + penalty;
+  }
 }
 
 export function applyProgressEvent(projection: Projection, event: ProgressEvent): Projection {
   const language = event.language;
   if (event.type === 'legacy') {
-    return { ...projection, legacy: { ...projection.legacy, [language]: mergeLegacy(projection.legacy[language], event.progress) } };
+    const reviews = importReviews(projection.reviews, event.progress.saved);
+    const legacy = mergeLegacy(projection.legacy[language], event.progress);
+    return { ...projection, reviews, legacy: { ...projection.legacy, [language]: legacy } };
   }
   if (event.type === 'word') {
-    return { ...projection, words: { ...projection.words, [language]: { ...projection.words[language], [event.word]: event.review } } };
+    return { ...projection, reviews: { ...projection.reviews, [wordId(event.word)]: event.review } };
   }
   if (event.type === 'schedule') {
-    const words = { ...projection.words[language] };
-    for (const word of event.words) {
-      const existing = getReview(projection, language, word);
-      if (!existing || existing.due > event.today) words[word] = { due: event.today, interval: 0 };
+    const reviews = { ...projection.reviews };
+    for (const original of event.words) {
+      const word = wordId(original);
+      const existing = reviews[word];
+      if (!existing || existing.due > event.today) reviews[word] = { due: event.today, interval: 0 };
     }
-    return { ...projection, words: { ...projection.words, [language]: words } };
+    return { ...projection, reviews };
   }
 
   if (event.mode === 'daily-word-bonus') {
     const bonuses = projection.bonuses ?? { en: {}, sv: {} };
-    const key = `${event.date}:${event.bonusMode}`;
+    const key = dailyBonusKey(event.date, event.bonusMode, event.challengeDate);
     const previous = bonuses[language][key];
     if (previous === 'correct' || previous === 'incorrect') return projection;
     const result = event.correct ? 'correct' : 'incorrect';
@@ -103,19 +156,19 @@ export function applyProgressEvent(projection: Projection, event: ProgressEvent)
 
   const practice = projection.practice[language];
   const key = event.challenge && `${event.challenge.date}:${event.challenge.question}`;
-  if (key && Object.hasOwn(projection.daily[language], key)) return projection;
-  const updated = recordAttempt(practice, event.mode, event.exercise, event.date, event.correct);
+  if (key && (Object.hasOwn(projection.daily.en, key) || Object.hasOwn(projection.daily.sv, key))) return projection;
+  const id = wordId(event.exercise);
+  const updated = recordAttempt({ ...practice, misses: projection.misses }, event.mode, id, event.date, event.correct);
+  const misses = updated.misses;
+  updated.misses = {};
   if (!event.challenge) {
     const modeDay = dailyModeKey(event.date, event.mode);
     updated.byMode[modeDay] = (practice.byMode[modeDay] ?? 0) + 1;
-    if (event.correct) {
-      const correctDay = `correct:${event.date}`;
-      updated.byMode[correctDay] = (practice.byMode[correctDay] ?? 0) + 1;
-    }
+    if (event.correct) countCorrectAnswer(updated.byMode, event);
   }
-  const seenId = `${event.mode}:${event.exercise}`;
+  const seenId = `${event.mode}:${id}`;
   updated.seen[seenId] = Math.max(practice.seen[seenId] ?? 0, event.at);
-  let next = { ...projection, practice: { ...projection.practice, [language]: updated } };
+  let next = { ...projection, misses, practice: { ...projection.practice, [language]: updated } };
   if (key && event.challenge) {
     updated.challenges = maxValues(practice.challenges, { [event.challenge.date]: event.challenge.question });
     next.daily = { ...projection.daily, [language]: { ...projection.daily[language], [key]: { ...event, challenge: event.challenge } } };
@@ -123,24 +176,32 @@ export function applyProgressEvent(projection: Projection, event: ProgressEvent)
   if (event.quiz) updated.bestQuiz = maxValues(practice.bestQuiz, { [event.quiz.level]: event.quiz.score });
   if (event.review) {
     const { word, previous, next: review } = event.review;
-    const existing = getReview(projection, language, word);
+    const existing = projection.reviews[wordId(word)];
     // A review from another device should never recreate a removed word or undo a newer review.
     if (existing?.due === previous.due && existing.interval === previous.interval) {
-      next = { ...next, words: { ...projection.words, [language]: { ...projection.words[language], [word]: review } } };
+      next = { ...next, reviews: { ...projection.reviews, [wordId(word)]: review } };
     }
   }
   return next;
 }
 
 export function visibleProgress(projection: Projection): Progress {
+  // Share vocabulary and records, but keep activity counts separate so XP is counted once.
+  const saved: LanguageProgress['saved'] = {};
+  for (const [id, review] of Object.entries(projection.reviews)) if (review) saved[id] = review;
+  const seen: LanguageProgress['seen'] = {};
+  let bestQuiz: LanguageProgress['bestQuiz'] = {};
+  for (const history of [projection.legacy.en, projection.legacy.sv, projection.practice.en, projection.practice.sv]) {
+    bestQuiz = maxValues(bestQuiz, history.bestQuiz);
+    for (const [key, at] of Object.entries(history.seen)) {
+      const split = key.indexOf(':') + 1;
+      const canonical = key.slice(0, split) + wordId(key.slice(split));
+      seen[canonical] = Math.max(seen[canonical] ?? 0, at);
+    }
+  }
   function languageProgress(language: Language): LanguageProgress {
     const base = projection.legacy[language];
     const practice = projection.practice[language];
-    const saved = { ...base.saved };
-    for (const [word, review] of Object.entries(projection.words[language])) {
-      if (review) saved[word] = review;
-      else delete saved[word];
-    }
     const byMode = { ...base.byMode };
     for (const [key, count] of Object.entries(practice.byMode)) byMode[key] = (byMode[key] ?? 0) + count;
     let completed = base.completed + practice.completed;
@@ -153,10 +214,7 @@ export function visibleProgress(projection: Projection): Progress {
       }
       const modeDay = dailyModeKey(attempt.date, attempt.mode);
       byMode[modeDay] = (byMode[modeDay] ?? 0) + 1;
-      if (attempt.correct) {
-        const correctDay = `correct:${attempt.date}`;
-        byMode[correctDay] = (byMode[correctDay] ?? 0) + 1;
-      }
+      if (attempt.correct) countCorrectAnswer(byMode, attempt);
       if ((base.challenges[attempt.challenge.date] ?? 0) >= attempt.challenge.question) {
         completed--;
         byMode[attempt.mode]--;
@@ -164,7 +222,7 @@ export function visibleProgress(projection: Projection): Progress {
       }
     }
     return { completed, byMode, saved, days: [...new Set([...base.days, ...practice.days])],
-      seen: maxValues(base.seen, practice.seen), misses: practice.misses ?? {}, bestQuiz: maxValues(base.bestQuiz, practice.bestQuiz),
+      seen, misses: projection.misses, bestQuiz,
       challenges: maxValues(base.challenges, practice.challenges),
       ...(Object.keys(challengeGoals).length > 0 && { challengeGoals }) };
   }
@@ -221,6 +279,7 @@ export function parseEvent(value: unknown): ProgressEvent | null {
   if (event.type !== 'attempt' || !mode || !safeString(event.exercise) || !dateString(event.date)) return null;
   const attempt: ProgressEvent = { ...base, type: 'attempt', mode, exercise: event.exercise, date: event.date };
   if (typeof event.correct === 'boolean') attempt.correct = event.correct;
+  if (mode === 'reverse' && integer(event.letterHints) && event.letterHints > 0) attempt.letterHints = event.letterHints;
   const challenge = object(event.challenge);
   const quiz = object(event.quiz);
   const review = object(event.review);

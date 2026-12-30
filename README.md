@@ -12,7 +12,7 @@ Build your English or Swedish vocabulary with short quizzes and spaced repetitio
 | **Fill in the Blank** | Pick the word that best fits a sentence. Questions on easily confused words explain the difference after you answer. | English, Swedish |
 | **Reverse Quiz** | Type the word that matches its definition, with an optional first-letter hint. Due words in your chosen difficulty come first. | English, Swedish |
 
-Choose **Easy**, **Intermediate**, or **Advanced**, and set each round to **5, 10, 15, or 20 questions**. All three training modes default to 10 questions. The shared vocabulary starts with 170 words per language. Practice prioritizes words you’ve seen least recently, with due reviews taking priority in Reverse Quiz. Fill in the Blank can draw a different sentence when a word has multiple prompts.
+Choose **Easy**, **Intermediate**, or **Advanced**, and set each round to **5, 10, 15, or 20 questions**. All three training modes default to 10 questions. Each mode draws from the same 390 practice pairs in either language, with 131 Easy, 127 Intermediate and 132 Advanced. Practice prioritizes words you’ve seen least recently, with due reviews taking priority in Reverse Quiz. Fill in the Blank can draw a different sentence when a word has multiple prompts.
 
 The **Daily Challenge** gives you ten questions from the three modes each day. After a Word Quiz, you can retry missed words or schedule them for review in Reverse Quiz.
 
@@ -24,6 +24,6 @@ On your profile, **Practice weak words** gives you a short Reverse Quiz session 
 
 ## Your progress
 
-Start as a guest to save progress in your browser. Sign in with an emailed code to sync your account’s vocabulary, quiz scores, streaks, and challenges across devices. English and Swedish each have their own progress.
+Start as a guest to save progress in your browser. Sign in with an emailed code to sync your account’s vocabulary, quiz scores, streaks, and challenges across devices. Switch between English and Swedish during a round to continue on the same question with your score, streak and XP intact. Reverse Quiz keeps a separate draft for each language. Saved words, review dates, missed words, practice history, best scores and the last difficulty played are shared. You can search your vocabulary in either language. Removing a word removes it from both views.
 
 Built with React, TypeScript, Vite, Tailwind CSS, and Supabase.

@@ -1,8 +1,9 @@
 import { defaultRoundSize, type Language, type Mode, type RoundSize, type Word } from './content';
 import { contrasts } from './additional-words';
 import { dailyContexts, dailyWordBanks } from './practice-content';
+import { originalDailyPairs } from './daily-vocabulary';
 import type { LanguageProgress } from './progress';
-import { bundledPracticeBanks, wordForDate } from './vocabulary';
+import { bundledPracticeBanks, pairedDailyWords, wordForDate } from './vocabulary';
 
 export type PracticeItem = {
   id: string;
@@ -10,7 +11,7 @@ export type PracticeItem = {
   answer: string;
   example: string;
 } & (
-  { mode: 'reverse'; choices?: never }
+  { mode: 'reverse'; choices?: never; hintSentence?: string }
   | { mode: 'quiz'; choices: string[] }
   | { mode: 'fill'; choices: string[]; definition: string; note?: string }
 );
@@ -25,6 +26,13 @@ function shuffle<T>(items: readonly T[], random = Math.random) {
 }
 
 const overlappingWords = [
+  ['expert-en-exonerate', 'exculpate', 'expert-en-vindicate'],
+  ['expert-en-conciliate', 'mollify', 'propitiate'],
+  ['expert-en-meticulous', 'scrupulous', 'methodical'],
+  ['expert-en-equivocal', 'ambiguous'], ['expert-sv-mångtydig', 'sv-tvetydig'],
+  ['expert-sv-kungöra', 'sv-promulgera'], ['expert-sv-medgivande', 'sv-eftergift'],
+  ['daily-en-reliable', 'credible'], ['daily-sv-pålitlig', 'sv-vederhaftig'],
+  ['daily-en-compile', 'daily-en-assemble'], ['daily-en-commitment', 'daily-en-burden'],
   ['substantiate', 'corroborate'], ['sv-styrka', 'sv-bestyrka'], ['sv-vidimera', 'sv-bestyrka'],
   ['advocate', 'endorse'], ['credible', 'plausible'], ['feasible', 'viable'],
   ['conundrum', 'predicament'], ['preclude', 'obviate'], ['repudiate', 'gainsay', 'recant'],
@@ -41,7 +49,7 @@ const overlappingWords = [
 
 function options(word: Word, bank: Word[], field: 'term' | 'definition', random: () => number) {
   const overlapping = new Set(overlappingWords.filter(group => group.includes(word.id)).flat());
-  const eligible = bank.filter(other => other.kind === word.kind && other[field] !== word[field] && !overlapping.has(other.id));
+  const eligible = bank.filter(other => other.id !== word.id && other.kind === word.kind && other[field] !== word[field] && !overlapping.has(other.id));
   const alternatives = [...new Set(eligible.map(other => other[field]))];
   return shuffle([word[field], ...shuffle(alternatives, random).slice(0, 3)], random);
 }
@@ -76,8 +84,18 @@ export function quizItems(language: Language, ids: string[], progress?: Language
   return shuffle(candidates.slice(0, size)).map(word => quizItem(word, bank.words));
 }
 
-function reverseItem(word: Word): PracticeItem {
-  return { id: word.id, mode: 'reverse', prompt: word.definition, answer: word.term, example: word.example };
+function reverseItem(word: Word, hintSentence?: string): PracticeItem {
+  return { id: word.id, mode: 'reverse', prompt: word.definition, answer: word.term, example: word.example, hintSentence };
+}
+
+function dailyChoices(language: Language, index: number, field: 'term' | 'definition', random: () => number) {
+  const word = pairedDailyWords[language][index];
+  const excluded = new Set(overlappingWords.filter(group =>
+    group.includes(pairedDailyWords.en[index].id) || group.includes(pairedDailyWords.sv[index].id)).flat());
+  const candidates = pairedDailyWords[language].filter((other, position) =>
+    other !== word && other.kind === word.kind &&
+    !excluded.has(pairedDailyWords.en[position].id) && !excluded.has(pairedDailyWords.sv[position].id));
+  return shuffle([word, ...shuffle(candidates, random).slice(0, 3)], random).map(entry => entry[field]);
 }
 
 export function dailyWordItem(mode: Mode, language: Language, date: string): PracticeItem | undefined {
@@ -85,24 +103,23 @@ export function dailyWordItem(mode: Mode, language: Language, date: string): Pra
   if (!word) return;
   if (mode === 'reverse') return reverseItem(word);
 
-  const bank = bundledPracticeBanks[language];
-  if (mode === 'quiz') {
-    return {
-      ...reverseItem(word),
-      mode,
-      choices: options(word, bank.words, 'term', Math.random),
-    };
-  }
-
-  const sentence = bank.contexts.get(word.id)?.[0];
-  if (sentence) return fillItem(word, sentence, bank.words, Math.random);
+  // Pick the same distractor concepts and answer position in either language.
+  const random = dailyRandom(Math.floor(Date.parse(date) / 86_400_000));
+  const index = pairedDailyWords[language].indexOf(word);
+  const choices = dailyChoices(language, index, 'term', random);
+  if (mode === 'quiz') return { ...reverseItem(word), mode, choices };
+  return { id: word.id, mode, prompt: word.context, answer: word.term, example: word.example,
+    definition: word.definition, choices };
 }
 
 function dailyPool(mode: Mode, language: Language, random: () => number): PracticeItem[] {
   // Daily progress stores a question index. Keep its original candidates stable across releases.
   const bank = dailyWordBanks[language];
   if (mode === 'quiz') return bank.map(word => quizItem(word, bank, random));
-  if (mode === 'reverse') return bank.map(reverseItem);
+  if (mode === 'reverse') {
+    const contexts = bundledPracticeBanks[language].contexts;
+    return bank.map(word => reverseItem(word, contexts.get(word.id)?.[0]));
+  }
   const words = new Map(bank.map(word => [word.id, word]));
   return dailyContexts[language].map(([id, sentence]) => fillItem(words.get(id)!, sentence, bank, random));
 }
@@ -114,7 +131,7 @@ export function weakWordItems(language: Language, progress: LanguageProgress, to
     .sort((a, b) => Number(isDue(b)) - Number(isDue(a))
       || (isDue(a) && isDue(b) ? progress.saved[a.id].due.localeCompare(progress.saved[b.id].due) : 0)
       || misses(b) - misses(a))
-    .slice(0, 5).map(reverseItem);
+    .slice(0, 5).map(word => reverseItem(word, bank.contexts.get(word.id)?.[0]));
 }
 
 export function practiceItems(mode: Exclude<Mode, 'quiz'>, language: Language, wordIds: string[], progress: LanguageProgress, today: string, bank = bundledPracticeBanks[language], size: RoundSize = defaultRoundSize) {
@@ -125,8 +142,8 @@ export function practiceItems(mode: Exclude<Mode, 'quiz'>, language: Language, w
     .sort((a, b) => lastSeen(a) - lastSeen(b));
   if (mode === 'fill') {
     const round = candidates.slice(0, size);
-    const closeChoices = new Map(contrasts[language].filter(([id, sentence]) => bank.contexts.get(id)?.includes(sentence))
-      .map(contrast => [contrast[0], contrast]));
+    const closeChoices = bank.contrasts ?? new Map(contrasts[language].filter(([id, sentence]) => bank.contexts.get(id)?.includes(sentence))
+      .map(([id, sentence, alternatives, note]) => [id, { sentence, alternatives, note }]));
     const last = round.at(-1);
     const freshContrast = (word: Word) => closeChoices.has(word.id) && lastSeen(word) === 0;
     const featured = round.find(freshContrast) ?? candidates.find(freshContrast);
@@ -137,12 +154,12 @@ export function practiceItems(mode: Exclude<Mode, 'quiz'>, language: Language, w
     return round.map((word): PracticeItem => {
       const contexts = bank.contexts.get(word.id)!;
       const contrast = closeChoices.get(word.id);
-      const sentence = word === featured && contrast ? contrast[1] : contexts[Math.floor(Math.random() * contexts.length)];
-      if (contrast && sentence === contrast[1]) {
-        const terms = contrast[2].map(id => words.get(id)?.term);
+      const sentence = word === featured && contrast ? contrast.sentence : contexts[Math.floor(Math.random() * contexts.length)];
+      if (contrast && sentence === contrast.sentence) {
+        const terms = contrast.alternatives.map(id => words.get(id)?.term);
         if (terms.every(term => term !== undefined) && new Set([word.term, ...terms]).size === 4) {
           return { id: word.id, mode: 'fill', prompt: sentence, answer: word.term, example: word.example,
-            definition: word.definition, note: contrast[3], choices: shuffle([word.term, ...terms]) };
+            definition: word.definition, note: contrast.note, choices: shuffle([word.term, ...terms]) };
         }
       }
       return fillItem(word, sentence, bank.words, Math.random);
@@ -152,25 +169,47 @@ export function practiceItems(mode: Exclude<Mode, 'quiz'>, language: Language, w
   const isDue = (word: Word) => progress.saved[word.id]?.due <= today;
   const due = candidates.filter(isDue)
     .sort((a, b) => progress.saved[a.id].due.localeCompare(progress.saved[b.id].due));
-  return [...due, ...candidates.filter(word => !isDue(word))].slice(0, size).map(reverseItem);
+  return [...due, ...candidates.filter(word => !isDue(word))].slice(0, size)
+    .map(word => reverseItem(word, bank.contexts.get(word.id)?.[0]));
 }
 
 const dailyModes: Mode[] = ['quiz', 'fill', 'reverse', 'quiz', 'fill', 'reverse', 'quiz', 'reverse', 'quiz', 'fill'];
 export const dailyChallengeSize = dailyModes.length;
 
-export function dailyItems(language: Language, date: string) {
-  const day = Math.floor(Date.parse(date) / 86_400_000);
-  let seed = day + (language === 'sv' ? 100_000 : 0);
-  const random = () => {
+function dailyRandom(seed: number) {
+  return () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     return seed / 2 ** 32;
   };
+}
+
+export function legacyDailyItems(language: Language, date: string) {
+  const day = Math.floor(Date.parse(date) / 86_400_000);
+  const random = dailyRandom(day + (language === 'sv' ? 100_000 : 0));
   const usedWords = new Set<string>();
   return dailyModes.map((mode, index) => {
     const candidates = dailyPool(mode, language, random).filter(item => !usedWords.has(item.id));
     const item = candidates[(day + index) % candidates.length];
     usedWords.add(item.id);
     return item;
+  });
+}
+
+export function dailyItems(language: Language, date: string, originalRotation = false) {
+  const day = Math.floor(Date.parse(date) / 86_400_000);
+  const words = pairedDailyWords[language];
+  const count = originalRotation ? originalDailyPairs.length : words.length;
+  // Spread ten questions across the year so consecutive challenges cover fresh words.
+  const spacing = originalRotation ? 3 : Math.ceil(count / dailyModes.length);
+  const random = dailyRandom(day);
+  return dailyModes.map((mode, index) => {
+    const position = ((day + index * spacing) % count + count) % count;
+    const word = words[position];
+    if (mode === 'reverse') return reverseItem(word, word.context);
+    const field = mode === 'quiz' ? 'definition' : 'term';
+    const choices = dailyChoices(language, position, field, random);
+    if (mode === 'quiz') return { id: word.id, mode, prompt: word.term, answer: word.definition, example: word.example, choices };
+    return { id: word.id, mode, prompt: word.context, answer: word.term, definition: word.definition, example: word.example, choices };
   });
 }
 

@@ -732,6 +732,7 @@ html[data-theme='dark'] {
   margin-bottom: 14px;
 }
 .training-exercise .word-prompt .prompt { min-width: 0; margin-bottom: 0; }
+.exercise-hints { margin-bottom: 12px; }
 .pronunciation-button {
   display: grid;
   flex: 0 0 44px;
@@ -786,7 +787,6 @@ html[data-theme='dark'] {
 .exercise-action > span { grid-area: 1 / 1; }
 .exercise-action > span[hidden] { display: block; visibility: hidden; }
 .exercise-extra-action { margin-top: 10px; }
-.hint-controls[data-revealed='true'] { visibility: hidden; }
 .quiz-choice-mark {
   display: grid;
   place-items: center;
@@ -1248,6 +1248,7 @@ html[data-theme='dark'] .daily-challenge[data-complete='false'] {
   .daily-challenge-action { width: 100%; }
 }
 .hint-controls, .result-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
+.hint-controls { column-gap: 18px; }
 .complete .result-actions { justify-content: center; }
 .complete .result-actions .secondary { margin-left: 0; }
 .training-content:has(> .round-result) { max-width: 800px; }

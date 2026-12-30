@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { sharedBank } from './bilingual-practice';
+import { useEffect, useMemo, useState } from 'react';
 import type { Language } from './content';
 import { supabase } from './supabase';
-import { bankFromRows, bundledPracticeBanks, type PracticeBank, type VocabularyRow } from './vocabulary';
+import { bundledPracticeBanks, syncedPracticeBank, type PracticeBank, type VocabularyRow } from './vocabulary';
 
 const pageSize = 250;
 const cacheKey = (language: Language) => `lexify-vocabulary-v1:${language}`;
@@ -9,7 +10,7 @@ const cacheKey = (language: Language) => `lexify-vocabulary-v1:${language}`;
 function cachedBank(language: Language) {
   try {
     const rows = JSON.parse(localStorage.getItem(cacheKey(language)) ?? 'null') as VocabularyRow[] | null;
-    if (rows?.length) return bankFromRows(rows, language);
+    if (rows?.length) return syncedPracticeBank(rows, language);
   } catch { /* The bundled bank is available without storage. */ }
   return bundledPracticeBanks[language];
 }
@@ -24,7 +25,7 @@ export function useVocabulary(language: Language) {
     const client = supabase;
     if (!client) return;
     const controller = new AbortController();
-    const refresh = async () => {
+    const refresh = async (language: Language) => {
       const rows: VocabularyRow[] = [];
       let after = '';
       while (!controller.signal.aborted) {
@@ -38,13 +39,13 @@ export function useVocabulary(language: Language) {
         after = data[data.length - 1].id;
       }
       if (!rows.length || controller.signal.aborted) return;
-      const bank = bankFromRows(rows, language);
+      const bank = syncedPracticeBank(rows, language);
       setBanks(current => ({ ...current, [language]: bank }));
       try { localStorage.setItem(cacheKey(language), JSON.stringify(rows)); } catch { /* Storage is optional. */ }
     };
-    void refresh().catch(() => { /* Keep the last available word bank. */ });
+    for (const locale of ['en', 'sv'] as const) void refresh(locale).catch(() => { /* Keep the last available word bank. */ });
     return () => controller.abort();
-  }, [language]);
+  }, []);
 
-  return banks[language];
+  return useMemo(() => sharedBank(banks, language), [banks, language]);
 }

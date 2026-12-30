@@ -1,4 +1,4 @@
-import { applyProgressEvent, emptyProjection, newEvent, parseEvent, sanitizeLegacy, type ProgressEvent } from './progress-events';
+import { applyProgressEvent, emptyProjection, newEvent, parseEvent, sanitizeLegacy, upgradeProjection, type ProgressEvent } from './progress-events';
 import { loadProgress } from './progress';
 
 type Projection = ReturnType<typeof emptyProjection>;
@@ -72,12 +72,13 @@ export function writeGuestRound(events: ProgressEvent[]) {
 }
 
 export type CloudCache = { cursor: number; projection: Projection; acknowledged: string[]; version?: number };
-export const cloudCacheVersion = 2;
+export const cloudCacheVersion = 6;
 const cloudKey = (userId: string) => `lexify-cloud-cache:${userId}`;
 const outboxPrefix = (userId: string) => `lexify-cloud-outbox:${userId}:`;
 
 export function readCloud(userId: string): CloudCache {
-  return read(cloudKey(userId), { cursor: 0, projection: emptyProjection(), acknowledged: [], version: cloudCacheVersion });
+  const cache = read<CloudCache>(cloudKey(userId), { cursor: 0, projection: emptyProjection(), acknowledged: [], version: cloudCacheVersion });
+  return { ...cache, projection: upgradeProjection(cache.projection) };
 }
 
 export function cloudOutbox(userId: string, cache: CloudCache) {

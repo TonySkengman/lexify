@@ -1,5 +1,5 @@
 import { modes, type Language } from './content';
-import { dailyModeKey, legacyDailyChallengeSize, type LanguageProgress, type Progress } from './progress';
+import { dailyModeKey, legacyDailyChallengeSize, sharedActivity, type ActivityProgress, type Progress } from './progress';
 import { translations } from './translations';
 
 // Keep the rotation and rewards stable for dates that already count toward profile XP.
@@ -19,7 +19,7 @@ const activityGoals = [
   { kind: 'variety', target: 3, xp: 25 },
 ] as const;
 
-function questProgress(date: string, progress: LanguageProgress) {
+function questProgress(date: string, progress: ActivityProgress) {
   const day = Math.floor(Date.parse(date) / 86_400_000);
   const practice = practiceGoals[day % practiceGoals.length];
   const mode = modes[day % modes.length].id;
@@ -38,7 +38,7 @@ function questProgress(date: string, progress: LanguageProgress) {
   };
 }
 
-export function dailyQuests(language: Language, date: string, progress: LanguageProgress) {
+export function dailyQuests(language: Language, date: string, progress: ActivityProgress) {
   const copy = translations[language];
   const text = copy.dailyQuests;
   const { practice, mode, activity } = questProgress(date, progress);
@@ -54,7 +54,7 @@ export function dailyQuests(language: Language, date: string, progress: Language
 
 export type QuestReward = { key: string; title: string; xp: number };
 
-export function newQuestRewards(language: Language, date: string, before: LanguageProgress, after: LanguageProgress): QuestReward[] {
+export function newQuestRewards(language: Language, date: string, before: ActivityProgress, after: ActivityProgress): QuestReward[] {
   if (date < rewardStartDate) return [];
   const previous = dailyQuests(language, date, before);
   return dailyQuests(language, date, after).flatMap(({ title, xp, current, target }, index) =>
@@ -63,13 +63,12 @@ export function newQuestRewards(language: Language, date: string, before: Langua
 
 export function questXpByDate(progress: Progress) {
   const totals = new Map<string, number>();
-  for (const languageProgress of Object.values(progress)) {
-    const dates = new Set([...languageProgress.days, ...Object.keys(languageProgress.challenges)]);
-    for (const date of dates) {
-      if (date < rewardStartDate || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date))) continue;
-      for (const quest of Object.values(questProgress(date, languageProgress))) {
-        if (quest.current >= quest.target) totals.set(date, (totals.get(date) ?? 0) + quest.xp);
-      }
+  const activity = sharedActivity(progress);
+  const dates = new Set([...activity.days, ...Object.keys(activity.challenges)]);
+  for (const date of dates) {
+    if (date < rewardStartDate || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date))) continue;
+    for (const quest of Object.values(questProgress(date, activity))) {
+      if (quest.current >= quest.target) totals.set(date, (totals.get(date) ?? 0) + quest.xp);
     }
   }
   return totals;

@@ -1,6 +1,6 @@
 import { modes, type Language } from './content';
 import { xpPerCorrectBonus } from './profile-xp';
-import type { DailyBonuses } from './progress-events';
+import type { DailyBonuses } from './progress';
 import { translations } from './translations';
 import { wordForDate } from './vocabulary';
 

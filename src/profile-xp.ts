@@ -1,24 +1,29 @@
 import { questXpByDate } from './daily-quests';
 import type { Language } from './content';
-import type { DailyBonuses } from './progress-events';
-import type { Progress } from './progress';
+import { sharedDailyBonuses, type DailyBonuses, type Progress } from './progress';
 
 export const xpPerCorrectAnswer = 2;
 export const xpPerCorrectBonus = 5;
 export const xpPerLevel = 100;
+
+export function answerXpAfterHints(letterHints = 0) {
+  const penalty = Math.max(0, letterHints - 2);
+  return Math.max(0, xpPerCorrectAnswer - penalty);
+}
 
 export function profileXpByDate(progress: Progress, bonuses?: Record<Language, DailyBonuses>) {
   const totals = questXpByDate(progress);
   const add = (date: string, xp: number) => totals.set(date, (totals.get(date) ?? 0) + xp);
   for (const language of Object.values(progress)) {
     for (const [key, count] of Object.entries(language.byMode)) {
-      if (key.startsWith('correct:')) add(key.slice('correct:'.length), count * xpPerCorrectAnswer);
+      if (key.startsWith('correct:')) {
+        const date = key.slice('correct:'.length);
+        add(date, Math.max(0, count * xpPerCorrectAnswer - (language.byMode[`answer-xp-penalty:${date}`] ?? 0)));
+      }
     }
   }
-  for (const language of Object.values(bonuses ?? {})) {
-    for (const [key, result] of Object.entries(language)) {
-      if (result === 'correct') add(key.split(':')[0], xpPerCorrectBonus);
-    }
+  for (const [key, result] of Object.entries(sharedDailyBonuses(bonuses))) {
+    if (result === 'correct') add(key.split(':')[0], xpPerCorrectBonus);
   }
   return totals;
 }

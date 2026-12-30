@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { Language } from './content';
 import { matchesWord, wordInBlank, type PracticeItem } from './practice';
+import { answerXpAfterHints } from './profile-xp';
 import { PronunciationButton } from './PronunciationButton';
 import { translations } from './translations';
 import { useChoiceShortcuts } from './useChoiceShortcuts';
@@ -32,25 +33,34 @@ type Props = {
     onPlay: (word: string) => void;
   };
   onAnswer: (correct: boolean) => void;
+  onResolve?: (correct: boolean, response: string, letterHints: number) => void;
   onSave: (id: string) => void;
   onEnd: () => void;
-  onAdvance: (correct: boolean, response: string) => void;
+  onAdvance: (correct: boolean, letterHints: number) => void;
 };
 
 export function ExerciseCard({
   item, language, instruction, label, index, total, saved, correctStreak, previouslyMissed, bonusNext,
-  soundEnabled, onSoundChange, pronunciation, choicePronunciation, onAnswer, onSave, onEnd, onAdvance,
+  soundEnabled, onSoundChange, pronunciation, choicePronunciation, onAnswer, onResolve, onSave, onEnd, onAdvance,
 }: Props) {
-  const [answer, setAnswer] = useState('');
-  const [selection, setSelection] = useState<{ word: string; origin?: DOMRect } | null>(null);
-  const selectedChoice = selection?.word ?? null;
-  const [outcome, setOutcome] = useState<'submitted' | 'shown' | null>(null);
-  const [hint, setHint] = useState(false);
+  const [drafts, setDrafts] = useState({ en: '', sv: '' });
+  const [selection, setSelection] = useState<{ index: number; origin?: DOMRect } | null>(null);
+  const selectedChoice = selection ? item.choices?.[selection.index] ?? null : null;
+  const [outcome, setOutcome] = useState<{ correct: boolean; response?: string; language: Language } | null>(null);
+  const answer = outcome?.response ?? drafts[language];
+  const [letterHints, setLetterHints] = useState(0);
+  const [exampleVisible, setExampleVisible] = useState(false);
+  const exampleId = useId();
   const { exercise: copy, dailyReview } = translations[language];
   const card = useRef<HTMLElement>(null);
+  const answerField = useRef<HTMLTextAreaElement>(null);
   const actionButton = useRef<HTMLButtonElement>(null);
   const gap = useRef<HTMLSpanElement>(null);
   const reverse = item.mode === 'reverse';
+  const answerCharacters = reverse ? Array.from(item.answer.normalize('NFC')) : [];
+  const letterPositions = answerCharacters.flatMap((character, index) => /\p{L}/u.test(character) ? [index] : []);
+  const allLettersShown = letterHints >= letterPositions.length;
+  const revealedPrefix = letterHints > 0 ? answerCharacters.slice(0, letterPositions[letterHints]).join('') : '';
   const fill = item.mode === 'fill';
   const blank = fill ? /_{3,}/.exec(item.prompt) : null;
   const sentenceBeforeBlank = blank ? item.prompt.slice(0, blank.index) : '';
@@ -58,7 +68,9 @@ export function ExerciseCard({
   const canCheckAnswer = answer.trim().length > 0;
   const isCorrect = (response: string) => reverse ? matchesWord(response, item.answer, language) : response === item.answer;
   const revealed = outcome !== null;
-  const correct = outcome === 'submitted' && isCorrect(answer);
+  const exampleHint = item.mode === 'quiz' ? item.example.trim() : item.mode === 'reverse' ? item.hintSentence : undefined;
+  const hintParts = reverse ? exampleHint?.split('___') : undefined;
+  const correct = outcome?.correct ?? false;
   const completed = index + Number(revealed);
   const currentStreak = revealed ? (correct ? correctStreak + 1 : 0) : correctStreak;
   const milestone = correct && (currentStreak === 3 || currentStreak === 5);
@@ -70,11 +82,12 @@ export function ExerciseCard({
 
   useEffect(() => {
     if (revealed) actionButton.current?.focus({ preventScroll: true });
+    else answerField.current?.focus({ preventScroll: true });
   }, [revealed]);
 
-  function selectChoice(word: string, button: HTMLButtonElement) {
+  function selectChoice(word: string, index: number, button: HTMLButtonElement) {
     const origin = fill ? button?.firstElementChild?.getBoundingClientRect() : undefined;
-    setSelection(previous => previous?.word === word ? previous : { word, origin });
+    setSelection(previous => previous?.index === index ? previous : { index, origin });
     if (choicePronunciation?.enabled) choicePronunciation.onPlay(word);
   }
 
@@ -93,9 +106,10 @@ export function ExerciseCard({
 
   function submit(response: string) {
     if (revealed) return;
-    setAnswer(response);
-    setOutcome('submitted');
-    onAnswer(isCorrect(response));
+    const correct = isCorrect(response);
+    setOutcome({ correct, response, language });
+    onAnswer(correct);
+    onResolve?.(correct, response, letterHints);
   }
 
   return <section ref={card} className="exercise-card training-exercise">
@@ -113,42 +127,65 @@ export function ExerciseCard({
       <div style={{ width: `${completed / total * 100}%` }} />
     </div>
     <p className="instruction">{instruction}</p>
-    {pronunciation
-      ? <div className="word-prompt">
-          <h2 className="prompt" lang={language}>{item.prompt}</h2>
-          <PronunciationButton language={language} speaking={pronunciation.speaking}
-            unavailable={pronunciation.unavailable} onPlay={pronunciation.onPlay} />
-        </div>
-      : <h2 className="prompt" lang={language}>{blank ? <>
+    <div className="word-prompt">
+      <h2 id={reverse ? 'reverse-quiz-prompt' : undefined} className="prompt" lang={language}>{blank ? <>
           {sentenceBeforeBlank}
           <span ref={gap} className="fill-gap" data-filled={Boolean(selectedChoice)}
             data-result={revealed ? (correct ? 'correct' : 'incorrect') : undefined}>
             {wordInGap ?? <span className="sr-only">{copy.blankWord}</span>}
           </span>
           {item.prompt.slice(blank.index + blank[0].length)}
-        </> : item.prompt}</h2>}
+      </> : item.prompt}</h2>
+      {pronunciation && <PronunciationButton language={language} speaking={pronunciation.speaking}
+        unavailable={pronunciation.unavailable} onPlay={pronunciation.onPlay} />}
+    </div>
+    {!revealed && (exampleHint || reverse) && <div className="exercise-hints">
+      <div className="hint-controls">
+        {exampleHint && <button type="button" className="text-button" aria-expanded={exampleVisible} aria-controls={exampleId}
+          onClick={() => {
+            setExampleVisible(visible => !visible);
+            answerField.current?.focus({ preventScroll: true });
+          }}>
+          {exampleVisible ? copy.hideExample : copy.showExample}
+        </button>}
+        {reverse && <>
+          <button type="button" className="text-button" disabled={allLettersShown}
+            onClick={() => {
+              setLetterHints(count => Math.min(count + 1, letterPositions.length));
+              answerField.current?.focus({ preventScroll: true });
+            }}>
+            {allLettersShown ? copy.allLettersShown : letterHints === 0 ? copy.showHint : copy.showNextLetter}
+          </button>
+          <span className="muted" role="status">{letterHints > 0 && <>
+            {copy.revealedLetters} <strong lang={language}>{revealedPrefix}</strong> · {copy.letterHintXp(answerXpAfterHints(letterHints))}
+          </>}</span>
+        </>}
+      </div>
+      {exampleHint && <div id={exampleId} className="example exercise-example" hidden={!exampleVisible}>
+        <p lang={language}>{hintParts ? <>
+          {hintParts[0]}<span aria-hidden="true">___</span><span className="sr-only">{copy.blankWord}</span>{hintParts[1]}
+        </> : exampleHint}</p>
+      </div>}
+    </div>}
     {item.mode === 'reverse' ? <>
       <label htmlFor="response">{copy.typeWord}</label>
-      <textarea id="response" rows={2} lang={language} value={answer} readOnly={revealed}
-        onChange={event => setAnswer(event.target.value)} placeholder={copy.placeholder}
+      <textarea ref={answerField} id="response" rows={2} lang={outcome?.language ?? language} value={answer} readOnly={revealed}
+        aria-describedby="reverse-quiz-prompt"
+        onChange={event => setDrafts({ ...drafts, [language]: event.target.value })} placeholder={copy.placeholder}
         onKeyDown={event => {
           if (revealed || event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return;
           event.preventDefault();
           if (canCheckAnswer && !event.repeat) submit(answer);
         }} />
-      <div className="hint-controls" data-revealed={revealed}>
-        <button className="text-button" onClick={() => setHint(true)} disabled={hint}>{copy.showHint}</button>
-        <span className="muted" role="status">{hint && <>{copy.startsWith} <strong lang={language}>{item.answer[0]}</strong></>}</span>
-      </div>
     </> : <div className="quiz-choices">
       {item.choices.map((choice, choiceIndex) => {
-        const result = !revealed ? undefined : isCorrect(choice) ? 'correct' : choice === answer ? 'incorrect' : 'muted';
+        const result = !revealed ? undefined : isCorrect(choice) ? 'correct' : choice === selectedChoice ? 'incorrect' : 'muted';
         return <button key={choice} className="secondary quiz-choice" disabled={revealed}
           aria-pressed={choice === selectedChoice}
           aria-keyshortcuts={revealed ? undefined : String(choiceIndex + 1)}
           data-selected={!revealed && choice === selectedChoice} data-result={result}
           data-answer-hit={correct && result === 'correct'}
-          onClick={event => selectChoice(choice, event.currentTarget)}>
+          onClick={event => selectChoice(choice, choiceIndex, event.currentTarget)}>
           <span lang={language}>{choice}</span>
           <span className="quiz-choice-mark" aria-hidden="true">
             {result === 'correct' && <span className="answer-check">✓</span>}
@@ -161,7 +198,7 @@ export function ExerciseCard({
       <button ref={actionButton} className="primary exercise-action" disabled={!revealed && !canConfirm}
         aria-keyshortcuts={reverse || (!revealed && !canConfirm) ? undefined : 'Enter'}
         onClick={() => {
-          if (revealed) onAdvance(correct, outcome === 'submitted' ? answer : '');
+          if (revealed) onAdvance(correct, letterHints);
           else if (canConfirm) submit(response);
         }}>
         <span hidden={revealed}>{fill ? copy.confirmAnswer : copy.checkAnswer}</span>
@@ -169,13 +206,16 @@ export function ExerciseCard({
       </button>
       <button className="secondary danger" onClick={onEnd}>{copy.endSession}</button>
     </div>
-    {!revealed && reverse && <button className="secondary exercise-extra-action" onClick={() => setOutcome('shown')}>{copy.revealAnswer} →</button>}
+    {!revealed && reverse && <button className="secondary exercise-extra-action" onClick={() => {
+      setOutcome({ correct: false, language });
+      onResolve?.(false, '', letterHints);
+    }}>{copy.revealAnswer} →</button>}
     <div className="exercise-feedback" role="status">
       {revealed && <>
         {reverse ? <dl className="answer-summaries">
-          {outcome === 'submitted' && !correct && <div className="answer-summary" data-result="incorrect">
+          {outcome.response !== undefined && !correct && <div className="answer-summary" data-result="incorrect">
             <dt>{dailyReview.yourAnswer}</dt>
-            <dd lang={language}>{answer.trim()}</dd>
+            <dd lang={outcome.language}>{answer.trim()}</dd>
           </div>}
           <div className="answer-summary" data-result="correct" data-answer-hit={correct}>
             <dt>{correct ? copy.correct : dailyReview.correctAnswer}</dt>

@@ -1,5 +1,5 @@
 import type { Language } from './content';
-import type { PracticeItem } from './practice';
+import { dailyItems, legacyDailyItems, type PracticeItem } from './practice';
 import type { DailyAttempts } from './progress-events';
 import { xpPerCorrectBonus } from './profile-xp';
 import { RoundCelebration } from './RoundCelebration';
@@ -11,19 +11,20 @@ type Props = {
   bonusEarned?: boolean;
 };
 
-export function dailyAnswers(items: PracticeItem[], date: string, attempts: DailyAttempts) {
-  return items.map((item, index) => {
-    const attempt = attempts[`${date}:${index + 1}`];
-    return attempt?.exercise === item.id && attempt.mode === item.mode ? attempt : undefined;
-  });
+export function dailyAnswers(count: number, date: string, attempts: DailyAttempts) {
+  return Array.from({ length: count }, (_, index) => attempts[`${date}:${index + 1}`]);
 }
 
 export function DailyChallengeResult({ items, language, date, attempts, finishedHere, bonusEarned }: Props) {
   const copy = translations[language];
   const review = copy.dailyReview;
-  const answers = dailyAnswers(items, date, attempts);
+  const answers = dailyAnswers(items.length, date, attempts);
   const hasScore = answers.every(answer => typeof answer?.correct === 'boolean');
   const score = answers.filter(answer => answer?.correct).length;
+  const otherLanguage = language === 'en' ? 'sv' : 'en';
+  const localizedItems = { [language]: items, [otherLanguage]: dailyItems(otherLanguage, date) };
+  const legacyItems: Partial<Record<Language, PracticeItem[]>> = {};
+  const originalItems: Partial<Record<Language, PracticeItem[]>> = {};
 
   return <>
     {hasScore && <RoundCelebration language={language} score={score} total={items.length} animate={finishedHere} />}
@@ -33,22 +34,36 @@ export function DailyChallengeResult({ items, language, date, attempts, finished
     <details className="daily-review">
       <summary><span>{review.show}</span><span>{review.hide}</span></summary>
       <ol>
-        {items.map((item, index) => {
+        {items.map((localizedItem, index) => {
           const result = answers[index];
-          const response = result?.challenge.response ?? (result?.correct === true ? item.answer : undefined);
-          return <li key={`${item.mode}:${item.id}`} data-correct={result?.correct}>
-            <h3>{item.prompt}</h3>
+          const answerLanguage = result?.language ?? language;
+          const matchesAttempt = (item: PracticeItem) => item.id === result?.exercise && item.mode === result.mode;
+          const currentItem = localizedItems[answerLanguage][index];
+          const previousItem = result && (result.id?.startsWith(`daily:${answerLanguage}:`) || !matchesAttempt(currentItem))
+            ? (legacyItems[answerLanguage] ??= legacyDailyItems(answerLanguage, date))[index] : undefined;
+          const originalItem = result && !matchesAttempt(currentItem)
+            ? (originalItems[answerLanguage] ??= dailyItems(answerLanguage, date, true))[index] : undefined;
+          const answeredItem = [originalItem, previousItem, currentItem].find(item => item && matchesAttempt(item));
+          // Preserve the submitted response verbatim, but translate the question
+          // and solution when we know this is the current paired rotation.
+          const item = answeredItem === currentItem ? localizedItem : answeredItem ?? localizedItem;
+          const itemLanguage = item !== localizedItem && answerLanguage !== language ? answerLanguage : undefined;
+          const response = result?.challenge.response ?? (result?.correct === true ? answeredItem?.answer : undefined);
+          return <li key={index} data-correct={result?.correct}>
+            <h3 lang={itemLanguage}>{item.prompt}</h3>
             {result?.correct !== undefined && <span className="daily-answer-status">
               <span aria-hidden="true">{result.correct ? '✓' : '×'}</span> {result.correct ? copy.exercise.correct : review.incorrect}
             </span>}
             <dl>
               <dt>{review.yourAnswer}</dt>
-              <dd>{response === undefined ? review.unavailable : response || review.skipped}</dd>
+              <dd lang={response && answerLanguage !== language ? answerLanguage : undefined}>
+                {response === undefined ? review.unavailable : response || review.skipped}
+              </dd>
               <dt>{review.correctAnswer}</dt>
-              <dd>{item.answer}</dd>
+              <dd lang={itemLanguage}>{item.answer}</dd>
             </dl>
-            {item.mode === 'fill' && <p><strong>{copy.exercise.wordMeaning(item.answer)}</strong> {item.definition}</p>}
-            <p><strong>{copy.exercise.example}</strong> {item.example}</p>
+            {item.mode === 'fill' && <p><strong>{copy.exercise.wordMeaning(item.answer)}</strong> <span lang={itemLanguage}>{item.definition}</span></p>}
+            <p><strong>{copy.exercise.example}</strong> <span lang={itemLanguage}>{item.example}</span></p>
           </li>;
         })}
       </ol>

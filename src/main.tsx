@@ -1,6 +1,7 @@
 import { StrictMode, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { User } from '@supabase/supabase-js';
+import { bilingualRound, localizedWord, wordId, type RoundItem } from './bilingual-practice';
 import { Account } from './Account';
 import { playAnswerSound } from './answer-sound';
 import { dailyAnswers, DailyChallengeResult } from './DailyChallengeResult';
@@ -14,9 +15,9 @@ import { LanguagePicker } from './LanguagePicker';
 import { OverviewGreeting } from './OverviewGreeting';
 import { ProfileXpHistory } from './ProfileXpHistory';
 import { dailyChallengeSize, dailyItems, dailyWordItem, practiceItems, quizItems, weakWordItems, type PracticeItem } from './practice';
-import { dateKey, reviewAnswer, streak } from './progress';
-import { dailyResponseLimit, newEvent, type ProgressEvent } from './progress-events';
-import { profileXp, profileXpByDate, xpLevel, xpPerCorrectAnswer, xpPerCorrectBonus, xpPerLevel } from './profile-xp';
+import { dateKey, reviewAnswer, sharedActivity, sharedDailyBonuses, streak } from './progress';
+import { dailyBonusKey, dailyResponseLimit, newEvent, type ProgressEvent } from './progress-events';
+import { answerXpAfterHints, profileXp, profileXpByDate, xpLevel, xpPerCorrectAnswer, xpPerCorrectBonus, xpPerLevel } from './profile-xp';
 import { RoundResult } from './RoundResult';
 import { supabase } from './supabase';
 import { translations } from './translations';
@@ -29,9 +30,8 @@ import './styles.css';
 const dailyPracticeGoal = 5;
 
 type View = 'home' | 'collection' | 'daily' | 'weak' | 'account' | Mode;
-type Destination = View | { language: Language };
 type Session = {
-  items: PracticeItem[]; index: number; score: number; correctStreak: number;
+  items: RoundItem[]; sourceLanguage?: Language; index: number; score: number; correctStreak: number;
   attempts: ProgressEvent[];
   answerXp: number; rewards: QuestReward[]; resultXp?: number;
   bonus?: { date: string; item: PracticeItem };
@@ -78,8 +78,11 @@ function App() {
 }
 
 function Workspace({ user, language, onLanguageChange }: { user: User | null; language: Language; onLanguageChange: (language: Language) => void }) {
-  const { progress: allProgress, dailyAttempts, dailyBonuses, dailyBonusEarned, dispatch, commitRound, status, sync } = useWorkspaceProgress(user?.id);
-  const bank = useVocabulary(language);
+  const { progress: allProgress, dailyAttempts, dailyBonuses, dispatch, commitRound, status, sync } = useWorkspaceProgress(user?.id);
+  const [session, setSession] = useState<Session | null>(null);
+  const sourceLanguage = session?.sourceLanguage ?? language;
+  const bank = useVocabulary(sourceLanguage);
+  const translated = language !== sourceLanguage;
   const [dark, setDark] = useState(() => preference('lexify-theme') === 'dark');
   const [backgroundMotion, setBackgroundMotion] = useState(() => preference('lexify-background-motion') !== 'off');
   const [soundEnabled, setSoundEnabled] = useState(() => preference('lexify-answer-sound') !== 'off');
@@ -90,8 +93,7 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
   const modeEntry = useRef<HTMLElement>(null);
   const modeEntryHeading = useRef<HTMLHeadingElement>(null);
   const [hasReturnedToOverview, setHasReturnedToOverview] = useState(false);
-  const [session, setSession] = useState<Session | null>(null);
-  const [exitDestination, setExitDestination] = useState<Destination | null>(null);
+  const [exitDestination, setExitDestination] = useState<View | null>(null);
   const [selectedRoundSizes, setSelectedRoundSizes] = useState<Record<Mode, RoundSize>>(() => ({
     quiz: preferredRoundSize('quiz'),
     fill: preferredRoundSize('fill'),
@@ -137,22 +139,25 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
   }, []);
 
   const copy = translations[language];
-  const progress = allProgress[language];
+  const progress = allProgress[sourceLanguage];
+  const activity = sharedActivity(allProgress);
+  const bonuses = sharedDailyBonuses(dailyBonuses);
   const name = displayName(user?.user_metadata.display_name);
   const accountInitial = Array.from(name || user?.email || 'G')[0].toLocaleUpperCase(language);
-  const words = bank.words;
+  const words = translated ? bank.words.map(word => localizedWord(word, language)) : bank.words;
   const activeMode = modes.find(mode => mode.id === view);
   const selectedRoundSize = activeMode ? selectedRoundSizes[activeMode.id] : defaultRoundSize;
-  const lastLevel = activeMode && !session ? preference(`lexify-last-level-${language}-${activeMode.id}`) : null;
+  const lastLevel = activeMode && !session ? (preference(`lexify-last-level-${activeMode.id}`)
+    ?? preference(`lexify-last-level-en-${activeMode.id}`) ?? preference(`lexify-last-level-sv-${activeMode.id}`)) : null;
   const saved = words.filter(word => progress.saved[word.id]);
   const due = saved.filter(word => progress.saved[word.id].due <= today);
   const nextReview = due.length === 0 ? saved.map(word => progress.saved[word.id].due).sort()[0] : undefined;
   const nextReviewDate = nextReview ? new Date(nextReview) : undefined;
-  const modeCounts = modes.map(mode => ({ id: mode.id, count: progress.byMode[mode.id] ?? 0 }));
-  const earlierExercises = progress.completed - modeCounts.reduce((total, mode) => total + mode.count, 0);
+  const modeCounts = modes.map(mode => ({ id: mode.id, count: activity.byMode[mode.id] ?? 0 }));
+  const earlierExercises = activity.completed - modeCounts.reduce((total, mode) => total + mode.count, 0);
   const weakItems = weakWordItems(language, progress, today, bank);
-  const todayCount = progress.byMode[`day:${today}`] ?? 0;
-  const dailyCompleted = Math.min(dailyChallengeSize, progress.challenges[today] ?? 0);
+  const todayCount = activity.byMode[`day:${today}`] ?? 0;
+  const dailyCompleted = Math.min(dailyChallengeSize, activity.challenges[today] ?? 0);
   const dailyFinished = dailyCompleted === dailyChallengeSize;
   const totalXp = profileXp(allProgress, dailyBonuses);
   const { level, levelXp } = xpLevel(totalXp);
@@ -164,44 +169,60 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
     quiz: copy.modes.quiz.name, fill: copy.modes.fill.name, reverse: copy.modes.reverse.name,
   };
   const pageTitle = pageTitles[view];
-  const item = session?.items[session.index];
+  const current = session?.items[session.index];
+  const item = translated && current?.translation ? current.translation : current;
   const exerciseInProgress = Boolean(item);
   const useWorkspaceColumn = activeMode || view === 'daily' || view === 'collection' || view === 'weak' || view === 'account';
   const done = Boolean(session?.items.length && session.index >= session.items.length);
   const bonus = session?.bonus;
-  const missedWords = session?.kind === 'quiz' ? words.filter(word => session.missed.includes(word.id)) : [];
+  const challengeDate = session?.kind === 'daily' ? session.date : undefined;
+  const missedWords = session?.kind === 'quiz' ? session.items.filter(question => session.missed.includes(question.id))
+    .map(question => {
+      const shown = translated && question.translation ? question.translation : question;
+      return { id: shown.id, term: shown.prompt, definition: shown.answer };
+    }) : [];
   const missedDue = missedWords.every(word => progress.saved[word.id]?.due <= today);
 
-  function openExercise(next: Session | null) {
-    const question = next?.items[next.index];
-    if (autoPronunciation && question?.mode === 'quiz') speech.pronounce(question.prompt, language);
+  function openExercise(next: Session | null, exerciseLanguage = language) {
+    const original = next?.items[next.index];
+    const question = next?.sourceLanguage && next.sourceLanguage !== exerciseLanguage && original?.translation
+      ? original.translation : original;
+    if (autoPronunciation && question?.mode === 'quiz') speech.pronounce(question.prompt, exerciseLanguage);
     else speech.stop();
     setSession(next);
   }
 
-  function leaveFor(destination: Destination) {
+  function leaveFor(destination: View) {
     if (destination === 'daily') {
       startDaily();
       return;
     }
-    const next = typeof destination === 'string' ? destination : 'home';
-    if (next === 'home' && view !== 'home') setHasReturnedToOverview(true);
-    setView(next);
+    if (destination === 'home' && view !== 'home') setHasReturnedToOverview(true);
+    setView(destination);
     setSearch('');
     openExercise(null);
-    if (typeof destination !== 'string') onLanguageChange(destination.language);
   }
 
-  function navigate(destination: Destination) {
-    if (exerciseInProgress) {
-      if (destination !== 'daily' || session?.kind !== 'daily') setExitDestination(destination);
-    } else {
-      leaveFor(destination);
+  function navigate(destination: View) {
+    if (exerciseInProgress && session?.kind !== 'daily') {
+      setExitDestination(destination);
+      return;
     }
+    if (!exerciseInProgress || destination !== 'daily') leaveFor(destination);
   }
 
   function changeLanguage(value: Language) {
-    if (value !== language) navigate({ language: value });
+    if (value === language) return;
+    onLanguageChange(value);
+    if (!session) return;
+    const next = { ...session };
+    if (session.kind === 'daily') next.items = dailyItems(value, session.date);
+    if (session.bonus) {
+      const { date, item } = session.bonus;
+      const localized = dailyWordItem(item.mode, value, date);
+      if (localized) next.bonus = { date, item: localized };
+    }
+    openExercise(next, value);
   }
 
   function changeAnswerSound(enabled: boolean) {
@@ -228,19 +249,19 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
 
   function startQuiz(level: DifficultyLevel, roundSize: RoundSize, retryIds?: string[]) {
     const wordIds = retryIds ?? bank.levels.find(current => current.scoreKey === level.scoreKey)?.wordIds ?? level.wordIds;
-    const items = quizItems(language, wordIds, retryIds ? undefined : progress, bank, roundSize);
+    const items = bilingualRound(quizItems(sourceLanguage, wordIds, retryIds ? undefined : progress, bank, roundSize), sourceLanguage, bank);
     if (!items.length || (!retryIds && items.length !== roundSize)) return;
-    if (!retryIds) remember(`lexify-last-level-${language}-quiz`, level.scoreKey);
-    openExercise({ ...initialRound, kind: 'quiz', level, roundSize, retry: Boolean(retryIds), items, missed: [] });
+    if (!retryIds) remember(`lexify-last-level-quiz`, level.scoreKey);
+    openExercise({ ...initialRound, sourceLanguage, kind: 'quiz', level, roundSize, retry: Boolean(retryIds), items, missed: [] });
     setView('quiz');
   }
 
   function startPractice(mode: Exclude<Mode, 'quiz'>, level: DifficultyLevel, roundSize: RoundSize) {
     const wordIds = bank.levels.find(current => current.scoreKey === level.scoreKey)?.wordIds ?? level.wordIds;
-    const items = practiceItems(mode, language, wordIds, progress, dateKey(), bank, roundSize);
+    const items = bilingualRound(practiceItems(mode, sourceLanguage, wordIds, progress, dateKey(), bank, roundSize), sourceLanguage, bank);
     if (items.length !== roundSize) return;
-    remember(`lexify-last-level-${language}-${mode}`, level.scoreKey);
-    openExercise({ ...initialRound, kind: 'practice', mode, level, roundSize, items });
+    remember(`lexify-last-level-${mode}`, level.scoreKey);
+    openExercise({ ...initialRound, sourceLanguage, kind: 'practice', mode, level, roundSize, items });
   }
 
   function endSession() {
@@ -251,34 +272,51 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
 
   function startWeakPractice() {
     const date = dateKey();
-    const items = weakWordItems(language, progress, date, bank);
+    const items = bilingualRound(weakWordItems(sourceLanguage, progress, date, bank), sourceLanguage, bank);
     setToday(date);
     if (!items.length) return;
-    openExercise({ ...initialRound, kind: 'weak', items });
+    openExercise({ ...initialRound, sourceLanguage, kind: 'weak', items });
     setView('weak');
   }
 
-  function startDaily() {
-    const date = dateKey();
-    const items = dailyItems(language, date);
-    setToday(date);
-    const index = Math.min(items.length, progress.challenges[date] ?? 0);
-    const answers = dailyAnswers(items.slice(0, index), date, dailyAttempts[language]);
+  function startDaily(exerciseLanguage = language, date = dateKey()) {
+    const items = dailyItems(exerciseLanguage, date);
+    setToday(dateKey());
+    const index = Math.min(items.length, activity.challenges[date] ?? 0);
+    const answers = dailyAnswers(index, date, dailyAttempts);
     const score = answers.filter(answer => answer?.correct).length;
     const correctStreak = answers.reduce((count, answer) => answer?.correct ? count + 1 : 0, 0);
-    openExercise({ ...initialRound, kind: 'daily', date, items, index, score, correctStreak });
+    const last = items.at(-1)!;
+    const bonusItem = index === items.length && answers.at(-1) && !bonuses[dailyBonusKey(date, last.mode, date)]
+      ? dailyWordItem(last.mode, exerciseLanguage, date) : undefined;
+    const bonus = bonusItem ? { date, item: bonusItem } : undefined;
+    openExercise({ ...initialRound, kind: 'daily', date, items, index, score, correctStreak, bonus }, exerciseLanguage);
     setView('daily');
   }
 
   function toggleWord(id: string) {
-    dispatch(newEvent(language, { type: 'word', word: id, review: progress.saved[id] ? null : { due: dateKey(), interval: 0 } }));
+    dispatch(newEvent(sourceLanguage, { type: 'word', word: id, review: progress.saved[wordId(id)] ? null : { due: dateKey(), interval: 0 } }));
   }
 
   function scheduleMissed() {
-    dispatch(newEvent(language, { type: 'schedule', words: missedWords.map(word => word.id), today: dateKey() }));
+    dispatch(newEvent(sourceLanguage, { type: 'schedule', words: missedWords.map(word => word.id), today: dateKey() }));
   }
 
-  function advance(correct: boolean, response: string) {
+  function saveDailyAnswer(correct: boolean, response: string, letterHints: number) {
+    if (session?.kind !== 'daily' || !item) return;
+    const now = new Date();
+    const question = session.index + 1;
+    if ((activity.challenges[session.date] ?? 0) >= question) return;
+    const review = item.mode === 'reverse' ? reviewAnswer(progress.saved[wordId(item.id)], correct, now) : undefined;
+    dispatch(newEvent(language, {
+      type: 'attempt', mode: item.mode, exercise: item.id, date: dateKey(now), correct,
+      challenge: { date: session.date, question, total: session.items.length, response: response.trim().slice(0, dailyResponseLimit) },
+      ...(letterHints > 0 && { letterHints }),
+      review: review && { word: item.id, ...review },
+    }, `daily:${session.date}:${question}`));
+  }
+
+  function advance(correct: boolean, letterHints: number) {
     if (!session || !item) return;
     const now = new Date();
     const date = dateKey(now);
@@ -287,6 +325,7 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
       index: session.index + 1,
       score: session.score + Number(correct),
       correctStreak: correct ? session.correctStreak + 1 : 0,
+      answerXp: session.answerXp + (correct ? answerXpAfterHints(letterHints) : 0),
     };
     if (next.kind === 'quiz' && !correct) next.missed = [...next.missed, item.id];
     const finished = next.index === next.items.length;
@@ -294,32 +333,30 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
       ? quizScoreKey(next.level.scoreKey, next.roundSize) : undefined;
     if (next.kind === 'quiz' && quizKey) next.newRecord = next.score > (progress.bestQuiz[quizKey] ?? 0);
 
-    const review = item.mode === 'reverse' ? reviewAnswer(progress.saved[item.id], correct, now) : undefined;
-    const challenge = next.kind === 'daily'
-      ? { date: next.date, question: next.index, total: next.items.length, response: response.trim().slice(0, dailyResponseLimit) }
-      : undefined;
-    const eventId = challenge ? `daily:${language}:${challenge.date}:${challenge.question}` : undefined;
-    if (!challenge || (progress.challenges[challenge.date] ?? 0) < challenge.question) {
-      next.attempts = [...next.attempts, newEvent(language, {
-        type: 'attempt', mode: item.mode, exercise: item.id, date, correct, challenge,
+    if (next.kind !== 'daily') {
+      const review = item.mode === 'reverse' ? reviewAnswer(progress.saved[wordId(item.id)], correct, now) : undefined;
+      next.attempts = [...next.attempts, newEvent(sourceLanguage, {
+        type: 'attempt', mode: item.mode, exercise: item.id, date, correct,
+        ...(letterHints > 0 && { letterHints }),
         review: review && { word: item.id, ...review },
         quiz: quizKey ? { level: quizKey, score: next.score } : undefined,
-      }, eventId)];
+      })];
     }
     if (finished) {
-      if (!dailyBonuses?.[language][`${date}:${item.mode}`]) {
-        const bonusItem = dailyWordItem(item.mode, language, date);
-        if (bonusItem) next.bonus = { date, item: bonusItem };
+      const bonusDate = challengeDate ?? date;
+      if (!bonuses[dailyBonusKey(bonusDate, item.mode, challengeDate)]) {
+        const bonusItem = dailyWordItem(item.mode, language, bonusDate);
+        if (bonusItem) next.bonus = { date: bonusDate, item: bonusItem };
       }
-      const attempts = next.attempts;
-      const updated = commitRound(attempts);
-      next.attempts = [];
       if (next.kind === 'daily') {
-        next.finishedHere = attempts.length > 0;
+        next.finishedHere = true;
       } else {
-        next.answerXp = next.score * xpPerCorrectAnswer;
+        const attempts = next.attempts;
+        const updated = commitRound(attempts);
+        next.attempts = [];
         const dates = new Set(attempts.flatMap(event => event.type === 'attempt' ? [event.date] : []));
-        next.rewards = [...dates].flatMap(day => newQuestRewards(language, day, progress, updated[language]));
+        const updatedActivity = sharedActivity(updated);
+        next.rewards = [...dates].flatMap(day => newQuestRewards(language, day, activity, updatedActivity));
         next.resultXp = profileXp(updated, dailyBonuses);
       }
     }
@@ -327,7 +364,10 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
     openExercise(next);
   }
 
-  const visibleWords = saved.filter(word => `${word.term} ${word.definition}`.toLocaleLowerCase(language).includes(search.trim().toLocaleLowerCase(language)));
+  const visibleWords = saved.filter(word => !search.trim() || (['en', 'sv'] as const).some(locale => {
+    const local = localizedWord(word, locale);
+    return `${local.term} ${local.definition}`.toLocaleLowerCase(locale).includes(search.trim().toLocaleLowerCase(locale));
+  }));
   const dailyAction = dailyFinished ? copy.viewDailyResult : dailyCompleted ? copy.continueChallenge : copy.startChallenge;
   const accountCard = <Account user={user} language={language} status={status} onSync={() => { void sync(); }} />;
   const pageMode = view === 'daily' ? 'daily' : activeMode?.id;
@@ -384,7 +424,7 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
           }).format(new Date(today))}
         </time>
         <div className="topbar-controls">
-          <span className="streak">{copy.streak(streak(progress.days))} <span aria-hidden="true">✦</span></span>
+          <span className="streak">{copy.streak(streak(activity.days))} <span aria-hidden="true">✦</span></span>
           <LanguagePicker language={language} label={copy.language} onChange={changeLanguage} />
           <button className="secondary small account-button" aria-current={view === 'account' ? 'page' : undefined}
             onClick={() => navigate('account')}>{copy.profile}</button>
@@ -428,7 +468,7 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
           <section className="daily-quests" aria-labelledby="daily-quests-heading">
             <h2 id="daily-quests-heading">{questCopy.title}</h2>
             <ul className="daily-quest-list">
-              {dailyQuests(language, today, progress).map(({ title, current, target, xp }) => {
+              {dailyQuests(language, today, activity).map(({ title, current, target, xp }) => {
                 const count = Math.min(current, target);
                 const complete = count === target;
                 return <li key={title} data-complete={complete}>
@@ -442,7 +482,7 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
                   </div>
                 </li>;
               })}
-              <DailyWordQuest language={language} date={today} bonuses={dailyBonuses?.[language]} />
+              <DailyWordQuest language={language} date={today} bonuses={bonuses} />
             </ul>
           </section>
         </>}
@@ -461,7 +501,7 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
               <div>
                 <dt>{copy.exercisesCompleted}</dt>
                 <dd>
-                  <strong>{progress.completed}</strong>
+                  <strong>{activity.completed}</strong>
                   <ul className="profile-mode-counts">
                     {modeCounts.map(({ id, count }) => <li key={id} data-mode={id}>
                       <span>{copy.modes[id].name}</span><b>{count}</b>
@@ -581,15 +621,15 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
         {session && bonus && <DailyWordBonus item={bonus.item} language={language}
           onAnswer={correct => {
             playAnswerFeedback(correct);
+            const bonusId = challengeDate ? `challenge:${challengeDate}` : `practice:${bonus.date}:${bonus.item.mode}`;
             dispatch(newEvent(language, {
               type: 'attempt', mode: 'daily-word-bonus', bonusMode: bonus.item.mode, exercise: bonus.item.id,
-              date: bonus.date, correct,
-              challengeDate: session.kind === 'daily' ? session.date : undefined,
-            }, `daily-word-bonus:${language}:${bonus.date}:${bonus.item.mode}`));
+              date: bonus.date, correct, challengeDate,
+            }, `daily-word-bonus:${bonusId}`));
           }}
           onContinue={() => {
-            const key = `${bonus.date}:${bonus.item.mode}`;
-            const earned = dailyBonuses?.[language][key] === 'correct';
+            const key = dailyBonusKey(bonus.date, bonus.item.mode, challengeDate);
+            const earned = bonuses[key] === 'correct';
             const rewards = earned
               ? [...session.rewards, { key, title: copy.dailyWordBonus, xp: xpPerCorrectBonus }]
               : session.rewards;
@@ -599,13 +639,17 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
           <span className="mode-icon" aria-hidden="true">✓</span>
           <h2>{copy.dailyComplete}</h2>
           <DailyChallengeResult key={session.date} items={session.items} language={language} date={session.date}
-            attempts={dailyAttempts[language]} finishedHere={Boolean(session.finishedHere)}
-            bonusEarned={dailyBonusEarned?.[language][session.date]} />
+            attempts={dailyAttempts} finishedHere={Boolean(session.finishedHere)}
+            bonusEarned={bonuses[dailyBonusKey(session.date, session.items[0].mode, session.date)] === 'correct'} />
         </section> : <section className="exercise-card complete round-result">
           <RoundResult language={language} score={session.score} total={session.items.length}
             difficulty={session.kind === 'weak' ? undefined : session.kind === 'quiz' && session.retry ? copy.missedWords : copy.levels[session.level.name]}
             newRecord={session.kind === 'quiz' && session.newRecord} answerXp={session.answerXp}
-            rewards={session.rewards} totalXp={session.resultXp ?? totalXp} />
+            rewards={session.rewards.map(reward => {
+              const [date, index] = reward.key.split(':');
+              const title = dailyQuests(language, date, activity)[Number(index)]?.title ?? copy.dailyWordBonus;
+              return { ...reward, title };
+            })} totalXp={session.resultXp ?? totalXp} />
           <div className="result-actions">
             {session.kind === 'practice' && <button className="primary" onClick={() => startPractice(session.mode, session.level, session.roundSize)}>{copy.practiceAgain}</button>}
             {session.kind === 'quiz' && <>
@@ -622,14 +666,15 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
             <button className="secondary" disabled={missedDue} onClick={scheduleMissed}>{missedDue ? copy.scheduledInReverse : copy.scheduleInReverse}</button>
           </section>}
         </section>)}
-        {session && item && <ExerciseCard key={`${item.mode}:${item.id}:${session.index}`}
+        {session && item && <ExerciseCard key={`${item.mode}:${wordId(item.id)}:${session.index}`}
           item={item} language={language} index={session.index} total={session.items.length}
           label={session.kind === 'daily' ? copy.modes[item.mode].name : session.kind === 'weak' ? copy.weakPractice : session.kind === 'quiz' && session.retry ? copy.missedWords : copy.levels[session.level.name]}
           instruction={copy.modes[item.mode].instruction}
-          saved={Boolean(progress.saved[item.id])} onSave={toggleWord}
-          correctStreak={session.correctStreak} previouslyMissed={Boolean(progress.misses[item.id])}
-          bonusNext={!dailyBonuses?.[language][`${today}:${item.mode}`]}
+          saved={Boolean(progress.saved[wordId(item.id)])} onSave={toggleWord}
+          correctStreak={session.correctStreak} previouslyMissed={Boolean(progress.misses[wordId(item.id)])}
+          bonusNext={!bonuses[dailyBonusKey(today, item.mode, challengeDate)]}
           soundEnabled={soundEnabled} onSoundChange={changeAnswerSound} onAnswer={playAnswerFeedback}
+          onResolve={session.kind === 'daily' ? saveDailyAnswer : undefined}
           pronunciation={item.mode === 'quiz' && speech.supported ? {
             automatic: autoPronunciation, speaking: speech.speaking, unavailable: speech.unavailable,
             onChange: changeAutoPronunciation, onPlay: () => speech.pronounce(item.prompt, language),

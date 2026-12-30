@@ -14,6 +14,36 @@ export type LanguageProgress = {
   challengeGoals?: Record<string, number>;
 };
 export type Progress = Record<Language, LanguageProgress>;
+export type ActivityProgress = Pick<LanguageProgress, 'completed' | 'days' | 'byMode' | 'challenges' | 'challengeGoals'>;
+// Older offline caches recorded completion without retaining correctness.
+export type DailyBonuses = Record<string, 'correct' | 'incorrect' | true>;
+
+export function sharedDailyBonuses(bonuses?: Record<Language, DailyBonuses>): DailyBonuses {
+  if (!bonuses) return {};
+  const shared: DailyBonuses = {};
+  for (const [key, result] of [...Object.entries(bonuses.en), ...Object.entries(bonuses.sv)]) {
+    // Older challenge bonus keys used the day the answer was submitted as their first date.
+    const challengeDate = key.split(':challenge:')[1];
+    const sharedKey = challengeDate ? `${challengeDate}:challenge:${challengeDate}` : key;
+    const previous = shared[sharedKey];
+    if (!previous || previous === true || result === 'correct') shared[sharedKey] = result;
+  }
+  return shared;
+}
+
+export function sharedActivity({ en, sv }: Progress): ActivityProgress {
+  const byMode = { ...en.byMode };
+  for (const [key, count] of Object.entries(sv.byMode)) byMode[key] = (byMode[key] ?? 0) + count;
+  const challenges = { ...en.challenges };
+  for (const [date, count] of Object.entries(sv.challenges)) challenges[date] = Math.max(challenges[date] ?? 0, count);
+  return {
+    completed: en.completed + sv.completed,
+    byMode,
+    challenges,
+    days: [...new Set([...en.days, ...sv.days])],
+    challengeGoals: { ...en.challengeGoals, ...sv.challengeGoals },
+  };
+}
 
 function emptyLanguageProgress(): LanguageProgress {
   return { completed: 0, days: [], saved: {}, byMode: {}, seen: {}, misses: {}, bestQuiz: {}, challenges: {} };

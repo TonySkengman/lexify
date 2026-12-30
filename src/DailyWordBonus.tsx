@@ -19,12 +19,16 @@ export function DailyWordBonus({ language, item, onAnswer, onContinue }: Props) 
   const input = useId();
   const card = useRef<HTMLElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
+  const answerField = useRef<HTMLInputElement>(null);
   const action = useRef<HTMLButtonElement>(null);
-  const [answer, setAnswer] = useState('');
-  const [result, setResult] = useState<boolean | null>(null);
+  const [drafts, setDrafts] = useState({ en: '', sv: '' });
+  const [selected, setSelected] = useState<number | null>(null);
+  const answer = item.mode === 'reverse' ? drafts[language] : selected === null ? '' : item.choices[selected];
+  const [submission, setSubmission] = useState<{ correct: boolean; language: Language } | null>(null);
+  const result = submission?.correct ?? null;
   const choiceShortcuts = item.mode !== 'reverse' && result === null;
   useChoiceShortcuts(card, action, choiceShortcuts || result !== null);
-  useEffect(() => { title.current?.focus(); }, []);
+  useEffect(() => { (answerField.current ?? title.current)?.focus(); }, []);
   useEffect(() => {
     if (result !== null) action.current?.focus({ preventScroll: true });
   }, [result]);
@@ -36,8 +40,7 @@ export function DailyWordBonus({ language, item, onAnswer, onContinue }: Props) 
   function submit(response: string) {
     if (result !== null || !response.trim()) return;
     const correct = item.mode === 'reverse' ? matchesWord(response, item.answer, language) : response === item.answer;
-    setAnswer(response);
-    setResult(correct);
+    setSubmission({ correct, language });
     onAnswer(correct);
   }
 
@@ -60,9 +63,9 @@ export function DailyWordBonus({ language, item, onAnswer, onContinue }: Props) 
       {item.mode === 'reverse' ? <>
         <label className="sr-only" htmlFor={input}>{copy.exercise.typeWord}</label>
         <div className="answer-field" data-answer-hit={result === true}>
-          <input id={input} type="text" lang={language} autoComplete="off" spellCheck={false}
-            value={answer} readOnly={result !== null} aria-describedby={prompt}
-            placeholder={copy.exercise.placeholder} onChange={event => setAnswer(event.target.value)} />
+          <input ref={answerField} id={input} type="text" lang={submission?.language ?? language} autoComplete="off" spellCheck={false}
+            value={drafts[submission?.language ?? language]} readOnly={result !== null} aria-describedby={prompt}
+            placeholder={copy.exercise.placeholder} onChange={event => setDrafts({ ...drafts, [language]: event.target.value })} />
           {result && <span className="answer-check" aria-hidden="true">✓</span>}
         </div>
       </> : <div className="quiz-choices" role="group" aria-labelledby={prompt}>
@@ -72,14 +75,14 @@ export function DailyWordBonus({ language, item, onAnswer, onContinue }: Props) 
             aria-keyshortcuts={choiceShortcuts ? String(index + 1) : undefined}
             aria-pressed={choice === answer} data-selected={result === null && choice === answer}
             data-result={status} data-answer-hit={result === true && status === 'correct'}
-            onClick={() => setAnswer(choice)}>
+            onClick={() => setSelected(index)}>
             <span lang={language}>{choice}</span>
             {status === 'correct' && <span className="answer-check" aria-hidden="true">✓</span>}
             {status === 'incorrect' && <span className="quiz-choice-cross" aria-hidden="true">×</span>}
           </button>;
         })}
       </div>}
-      <button ref={action} className="primary exercise-action" type="submit" disabled={!answer.trim()}
+      <button ref={action} className="primary exercise-action" type="submit" disabled={result === null && !answer.trim()}
         aria-keyshortcuts={(choiceShortcuts && answer.trim()) || result !== null ? 'Enter' : undefined}>
         <span hidden={result !== null}>{fill ? copy.exercise.confirmAnswer : copy.exercise.checkAnswer}</span>
         <span hidden={result === null}>{copy.exercise.seeResults} →</span>
