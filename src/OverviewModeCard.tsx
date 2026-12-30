@@ -18,12 +18,14 @@ export function OverviewModeCard({ mode, icon, title, description, count, detail
       <span className="mode-arrow" aria-hidden="true">→</span>
     </span>
     <span className="mode-copy">
-      <span className="mode-title">
-        {title}
-        {count !== undefined && <span className="mode-count">{count}</span>}
+      <span className="mode-copy-content">
+        <span className="mode-title">
+          {title}
+          {count !== undefined && <span className="mode-count">{count}</span>}
+        </span>
+        <span className="mode-description">{description}</span>
+        {detail && <small>{detail}</small>}
       </span>
-      <span className="mode-description">{description}</span>
-      {detail && <small>{detail}</small>}
     </span>
   </button>;
 }

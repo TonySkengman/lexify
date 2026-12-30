@@ -9,6 +9,11 @@ export function WordOfTheDay({ language, date }: { language: Language; date: str
   const word = wordForDate(language, date);
   if (!word) return null;
 
+  const query = encodeURIComponent(word.term.toLocaleLowerCase(language));
+  const dictionaryUrl = language === 'sv'
+    ? `https://svenska.se/?activeTab=alla&q=${query}`
+    : `https://dictionary.cambridge.org/search/english/direct/?q=${query}`;
+
   return <section className="word-of-the-day" aria-labelledby="word-of-the-day-heading">
     <div>
       <h2 id="word-of-the-day-heading">{copy.wordOfTheDay}</h2>
@@ -17,6 +22,10 @@ export function WordOfTheDay({ language, date }: { language: Language; date: str
     <div className="daily-word-details">
       <p>{word.definition}</p>
       <p><strong>{copy.exercise.example}</strong> {word.example}</p>
+      <a className="daily-word-dictionary" href={dictionaryUrl} target="_blank" rel="noopener noreferrer">
+        {copy.dailyWordDictionary} <span aria-hidden="true">↗</span>
+        <span className="sr-only"> {copy.opensInNewTab}</span>
+      </a>
     </div>
   </section>;
 }

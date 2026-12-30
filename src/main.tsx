@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useRef, useState } from 'react';
+import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { User } from '@supabase/supabase-js';
 import { bilingualRound, localizedWord, wordId, wordMatchesSearch, type RoundItem } from './bilingual-practice';
@@ -16,6 +16,7 @@ import { OverviewGreeting } from './OverviewGreeting';
 import { OverviewModeCard } from './OverviewModeCard';
 import { ProfileXpHistory } from './ProfileXpHistory';
 import { dailyChallengeSize, dailyItems, dailyWordItem, practiceItems, quizItems, repetitionItems, weakWordItems, type PracticeItem, type RepetitionRoundSize } from './practice';
+import { quizExamples } from './quiz-examples';
 import { dateKey, reviewAnswer, sharedActivity, sharedDailyBonuses, streak } from './progress';
 import { dailyBonusKey, dailyResponseLimit, newEvent, type ProgressEvent } from './progress-events';
 import { answerXpAfterHints, profileXp, profileXpByDate, xpLevel, xpPerCorrectAnswer, xpPerCorrectBonus, xpPerLevel } from './profile-xp';
@@ -94,6 +95,7 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
   const [readSelectedWord, setReadSelectedWord] = useState(() => preference('lexify-read-selected-word') === 'on');
   const speech = usePronunciation();
   const [view, setView] = useState<View>('home');
+  const overviewGrid = useRef<HTMLElement>(null);
   const modeEntry = useRef<HTMLElement>(null);
   const modeEntryHeading = useRef<HTMLHeadingElement>(null);
   const [hasReturnedToOverview, setHasReturnedToOverview] = useState(false);
@@ -107,6 +109,21 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
   const [today, setToday] = useState(dateKey);
   const [period, setPeriod] = useState(() => greetingPeriod(new Date()));
   const [search, setSearch] = useState('');
+  useLayoutEffect(() => {
+    const grid = overviewGrid.current;
+    if (!grid) return;
+
+    const copyBlocks = Array.from(grid.querySelectorAll('.mode-copy-content'));
+    const alignCardCopy = () => {
+      const height = Math.max(...copyBlocks.map(block => block.getBoundingClientRect().height));
+      grid.style.setProperty('--mode-copy-height', `${height}px`);
+    };
+
+    alignCardCopy();
+    const observer = new ResizeObserver(alignCardCopy);
+    for (const block of copyBlocks) observer.observe(block);
+    return () => observer.disconnect();
+  }, [view]);
   useEffect(() => {
     window.scrollTo(0, 0);
     modeEntryHeading.current?.focus({ preventScroll: true });
@@ -476,13 +493,8 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
           <OverviewGreeting key={language} language={language} today={today} period={period} name={name} />
         </div>}
         {view === 'home' && <>
-          <section className="overview-grid" aria-label={`${copy.wordOfTheDay} · ${copy.trainingModes}`}>
+          <section ref={overviewGrid} className="overview-grid" aria-label={`${copy.wordOfTheDay} · ${copy.trainingModes}`}>
             <WordOfTheDay language={language} date={today} />
-            <OverviewModeCard
-              mode="repetition" icon="↻" title={copy.repetition} count={repetitionWords.length}
-              description={repetitionWords.length ? copy.repetitionCardDescription : copy.repetitionEmpty}
-              onClick={() => navigate('repetition')}
-            />
             <OverviewModeCard
               mode="daily" icon={dailyFinished ? '✓' : '↯'} title={copy.dailyChallenge} complete={dailyFinished}
               description={dailyFinished ? copy.dailyFinished : dailyCompleted ? copy.dailyProgress(dailyCompleted, dailyChallengeSize) : copy.dailyDescription(dailyChallengeSize)}
@@ -494,6 +506,11 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
               detail={mode.id === 'reverse' && due.length > 0 ? copy.wordsDue(due.length) : undefined}
               onClick={() => navigate(mode.id)}
             />)}
+            <OverviewModeCard
+              mode="repetition" icon="↻" title={copy.repetition} count={repetitionWords.length}
+              description={repetitionWords.length ? copy.repetitionCardDescription : copy.repetitionEmpty}
+              onClick={() => navigate('repetition')}
+            />
           </section>
           <section className="daily-quests" aria-labelledby="daily-quests-heading">
             <h2 id="daily-quests-heading">{questCopy.title}</h2>
@@ -743,6 +760,8 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
           saved={Boolean(progress.saved[wordId(item.id)])} onSave={toggleWord}
           correctStreak={session.correctStreak} previouslyMissed={session.kind === 'repetition' || Boolean(progress.misses[wordId(item.id)])}
           bonusNext={session.kind !== 'repetition' && !bonuses[dailyBonusKey(today, item.mode, challengeDate)]}
+          quizExamples={session.kind === 'quiz' && item.mode === 'quiz'
+            ? quizExamples(item, language, translated ? undefined : bank.contexts.get(item.id)) : undefined}
           exampleVisible={exampleVisible} onExampleVisibilityChange={changeExampleVisibility}
           soundEnabled={soundEnabled} onSoundChange={changeAnswerSound} onAnswer={playAnswerFeedback}
           onResolve={resolveAnswer}

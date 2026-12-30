@@ -17,6 +17,7 @@ type Props = {
   correctStreak: number;
   previouslyMissed: boolean;
   bonusNext: boolean;
+  quizExamples?: { hint?: string; correct: string };
   exampleVisible: boolean;
   onExampleVisibilityChange: (visible: boolean) => void;
   soundEnabled: boolean;
@@ -43,7 +44,7 @@ type Props = {
 
 export function ExerciseCard({
   item, language, instruction, label, index, total, saved, correctStreak, previouslyMissed, bonusNext,
-  exampleVisible, onExampleVisibilityChange,
+  quizExamples, exampleVisible, onExampleVisibilityChange,
   soundEnabled, onSoundChange, pronunciation, choicePronunciation, onAnswer, onResolve, onSave, onEnd, onAdvance,
 }: Props) {
   const [drafts, setDrafts] = useState({ en: '', sv: '' });
@@ -70,9 +71,11 @@ export function ExerciseCard({
   const canCheckAnswer = answer.trim().length > 0;
   const isCorrect = (response: string) => reverse ? matchesWord(response, item.answer, language) : response === item.answer;
   const revealed = outcome !== null;
-  const exampleHint = item.mode === 'quiz' ? item.example.trim() : item.mode === 'reverse' ? item.hintSentence : undefined;
+  const exampleHint = item.mode === 'quiz' ? (quizExamples ? quizExamples.hint : item.example.trim())
+    : item.mode === 'reverse' ? item.hintSentence : undefined;
   const hintParts = reverse ? exampleHint?.split('___') : undefined;
   const correct = outcome?.correct ?? false;
+  const feedbackExample = correct ? quizExamples?.correct ?? item.example : item.example;
   const completed = index + Number(revealed);
   const currentStreak = revealed ? (correct ? correctStreak + 1 : 0) : correctStreak;
   const milestone = correct && (currentStreak === 3 || currentStreak === 5);
@@ -238,7 +241,7 @@ export function ExerciseCard({
           {item.note && <p lang={language}>{item.note}</p>}
         </>}
         <div className="example exercise-example">
-          <p><strong>{copy.example}</strong> <span lang={language}>{item.example}</span></p>
+          <p><strong>{copy.example}</strong> <span lang={language}>{feedbackExample}</span></p>
         </div>
       </>}
     </div>

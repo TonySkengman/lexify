@@ -32,6 +32,7 @@ const { DailyWordQuest, WordOfTheDay } = await server.ssrLoadModule('/src/WordOf
 const { greetingPeriod, selectGreeting } = await server.ssrLoadModule('/src/greetings.ts');
 const { dailyModeKey, emptyProgress, recordAttempt, reviewAnswer, sharedActivity, sharedDailyBonuses } = await server.ssrLoadModule('/src/progress.ts');
 const { dailyItems, dailyWordItem, legacyDailyItems, matchesWord, practiceItems, quizItems, repetitionItems, weakWordItems } = await server.ssrLoadModule('/src/practice.ts');
+const { quizExamples } = await server.ssrLoadModule('/src/quiz-examples.ts');
 const { contrasts } = await server.ssrLoadModule('/src/additional-words.ts');
 const { levelsByLanguage, wordBanks } = await server.ssrLoadModule('/src/practice-content.ts');
 const { bankFromRows, bundledPracticeBanks, bundledVocabulary, pairedDailyWords, syncedPracticeBank, withDailyWords, wordForDate } = await server.ssrLoadModule('/src/vocabulary.ts');
@@ -773,6 +774,24 @@ test('switches every practice prompt and preserves the correct choice in both di
   }
 });
 
+test('gives every Word Quiz question a distinct feedback example in either language', () => {
+  for (const language of ['en', 'sv']) {
+    const other = language === 'en' ? 'sv' : 'en';
+    const bank = sharedBank(bundledPracticeBanks, language);
+    for (const id of bank.levels.flatMap(level => level.wordIds)) {
+      const [question] = bilingualRound(quizItems(language, [id], undefined, bank), language, bank);
+      for (const [item, locale, contexts] of [
+        [question, language, bank.contexts.get(id)],
+        [question.translation, other],
+      ]) {
+        const { hint, correct } = quizExamples(item, locale, contexts);
+        assert.equal(hint, item.example, `${locale}/${id}`);
+        assert.ok(correct && !matchesWord(correct, hint, locale), `${locale}/${id}`);
+      }
+    }
+  }
+});
+
 test('includes a curated contrast with four distinct choices and feedback at every difficulty', () => {
   for (const language of ['en', 'sv']) {
     for (const level of levelsByLanguage[language]) {
@@ -812,7 +831,13 @@ test('exposes 240 words per language and uses additional database rows in practi
   const bank = bankFromRows([...bundledVocabulary('en'), added], 'en');
   const progress = emptyProgress().en;
   assert.ok(bank.levels[0].wordIds.includes(added.id));
-  assert.equal(quizItems('en', [added.id], progress, bank)[0].answer, added.definition);
+  const [quiz] = quizItems('en', [added.id], progress, bank);
+  assert.equal(quiz.answer, added.definition);
+  assert.deepEqual(quizExamples(quiz, 'en', ['She had to ___ a long report into one paragraph!', ...added.contexts]), {
+    hint: added.example,
+    correct: 'She tried to distil a forty-page report into one paragraph.',
+  });
+  assert.deepEqual(quizExamples(quiz, 'en'), { hint: undefined, correct: added.example });
   assert.equal(practiceItems('reverse', 'en', [added.id], progress, date, bank)[0].answer, added.term);
 
   const random = t.mock.method(Math, 'random', () => 0);
