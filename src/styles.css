@@ -18,9 +18,7 @@
   .app-main { --topbar-gutter: 15px; flex: 1; }
 }
 
-.training-section {
-  margin: 0 0 26px;
-}
+.overview-grid { margin-bottom: 26px; }
 
 .daily-quests h2, .profile-progress h2, .profile-level h2, .profile-xp-history h2 { font-size: 17px; font-weight: 700; }
 .daily-quests h2, .profile-progress h2 { margin-bottom: 10px; }
@@ -235,6 +233,15 @@
   --mode-edge: #9dc5ad;
 }
 
+[data-mode='repetition'] {
+  --mode-color: #505962;
+  --mode-on-color: #fff;
+  --mode-ink: #3c444c;
+  --mode-tint: #eef0f2;
+  --mode-edge: #aeb6bf;
+  --mode-pattern-ink: #c9cfd5;
+}
+
 html[data-theme='dark'] [data-mode='quiz'] {
   --mode-ink: #c5d8ff;
   --mode-tint: #1c2a43;
@@ -257,6 +264,13 @@ html[data-theme='dark'] [data-mode='daily'] {
   --mode-ink: #c4e6d0;
   --mode-tint: #1b3227;
   --mode-edge: #507f65;
+}
+
+html[data-theme='dark'] [data-mode='repetition'] {
+  --mode-ink: #dce1e6;
+  --mode-tint: #24292e;
+  --mode-edge: #68727d;
+  --mode-pattern-ink: #3d454d;
 }
 
 @property --mode-pattern-phase {
@@ -285,7 +299,7 @@ html[data-theme='dark'] [data-mode='daily'] {
     transparent calc(var(--pattern-offset) + 2px) calc(var(--pattern-offset) + 19px));
 }
 
-:is(.daily-challenge, [data-mode='daily'] .mode-background)::before {
+:is(.mode-card[data-mode='daily'], [data-mode='daily'] .mode-background)::before {
   --pattern-offset: calc(var(--mode-pattern-phase, 0) * -144px);
   --mode-pattern: repeating-linear-gradient(119deg,
     transparent var(--pattern-offset) calc(var(--pattern-offset) + 48px),
@@ -385,11 +399,57 @@ html[data-theme='dark'] [data-mode='daily'] {
   flex: 1;
   flex-direction: column;
   width: 100%;
-  padding: 14px 18px 16px;
+  padding: 36px 18px 16px;
 }
 .mode-title { font-size: 18px; font-weight: 700; letter-spacing: -.2px; }
 .mode-description { margin-top: 5px; font-size: 12px; line-height: 1.55; }
 .mode-card small { margin-top: 6px; font-size: 10px; font-weight: 650; }
+.mode-count {
+  display: inline-block;
+  margin-inline-start: 8px;
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: color-mix(in srgb, currentColor 16%, transparent);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  vertical-align: 1px;
+}
+
+.mode-card[data-mode='daily'] {
+  --challenge-bg: #193d2d;
+  --challenge-accent-bg: #2e6448;
+  --challenge-icon-bg: #d7edb826;
+  --challenge-icon-ink: #e2f5be;
+  --challenge-muted: #e2eee6;
+  --challenge-pattern: #b9dfa3;
+  background: linear-gradient(105deg, var(--challenge-bg), var(--challenge-accent-bg));
+}
+.mode-card[data-mode='daily'][data-complete='false'] {
+  --mode-color: #eab354;
+  --mode-on-color: #3e290d;
+  --mode-edge: #ac7c30;
+  --challenge-bg: #fff5dc;
+  --challenge-accent-bg: #ffe2a5;
+  --challenge-icon-bg: #f7d68c;
+  --challenge-icon-ink: var(--mode-on-color);
+  --challenge-muted: #63451d;
+  --challenge-pattern: var(--mode-on-color);
+}
+html[data-theme='dark'] .mode-card[data-mode='daily'][data-complete='false'] {
+  --mode-color: #775320;
+  --mode-on-color: #fff2d6;
+  --mode-edge: #c8984d;
+  --challenge-bg: #3b2b17;
+  --challenge-accent-bg: #5a411f;
+  --challenge-icon-bg: #775320;
+  --challenge-muted: #f1d8ae;
+}
+.mode-card[data-mode='daily'] :is(.mode-icon, .mode-arrow) {
+  background: var(--challenge-icon-bg);
+  color: var(--challenge-icon-ink);
+}
+.mode-card[data-mode='daily'] .mode-description { color: var(--challenge-muted); }
+.mode-card[data-mode='daily']::before { color: var(--challenge-pattern); opacity: .10; }
 
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
   .mode-card { transition: transform .18s ease-out, border-color .18s ease-out, box-shadow .18s ease-out; }
@@ -404,7 +464,7 @@ html[data-theme='dark'] [data-mode='daily'] {
   .mode-card .mode-top { min-height: 58px; padding: 8px 14px; }
   .mode-card .mode-icon { width: 44px; height: 44px; font-size: 25px; }
   .mode-card .mode-arrow { width: 30px; height: 30px; }
-  .mode-copy { padding: 12px 14px; }
+  .mode-copy { padding: 20px 14px 12px; }
   .mode-card .mode-description { margin-top: 3px; }
 }
 
@@ -531,16 +591,29 @@ html[data-theme='dark'] [data-mode='daily'] {
   background: var(--mode-pattern);
 }
 
+:is(.mode-card[data-mode='repetition'], .mode-entry-cover[data-mode='repetition'], [data-mode='repetition'] .mode-background)::before {
+  --pattern-offset: calc(var(--mode-pattern-phase, 0) * 96px);
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96' viewBox='0 0 96 96'%3E%3Cpath id='arrow' d='M33 24a11 11 0 1 1-11-11c3 0 7 2 11 6m0-7v7h-7' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cuse href='%23arrow' x='48' y='48'/%3E%3C/svg%3E") repeat;
+  mask-position: var(--pattern-offset) var(--pattern-offset);
+}
+.mode-card[data-mode='repetition']::before { background: linear-gradient(to right, transparent, currentColor 45%); }
+
 @media (prefers-reduced-motion: no-preference) {
   :is(.mode-card, .mode-background)::before {
     animation: mode-pattern-drift 3s linear infinite;
   }
   .mode-card::before,
   .mode-background[data-motion='off']::before { animation-play-state: paused; }
+  /* The longer pattern repeats need more time to drift at the other cards' speed. */
+  .mode-card[data-mode='daily']::before { animation-duration: 22s; }
+  .mode-card[data-mode='repetition']::before { animation-duration: 21s; }
   [data-mode='daily'] .mode-background::before { animation-duration: 18s; }
+  [data-mode='repetition'] .mode-background::before { animation-duration: 14s; }
 }
 
 .app-shell[data-mode='daily'] .mode-background { color: color-mix(in srgb, var(--mode-ink) 8%, transparent); }
+.app-shell[data-mode='repetition'] .mode-background { color: var(--mode-pattern-ink); background-color: var(--mode-tint); }
 .app-shell[data-mode] .app-main > footer { color: var(--mode-ink); }
 
 .background-motion-toggle {
@@ -685,7 +758,6 @@ html[data-theme='dark'] {
 .example p:last-child { margin-bottom: 0; }
 .example p > strong,
 .daily-review p > strong,
-.daily-word-details p > strong { display: block; }
 
 .workspace-column {
   max-width: 970px;
@@ -693,6 +765,16 @@ html[data-theme='dark'] {
 }
 .workspace-column > :is(.exercise-card, .empty) { max-width: none; }
 .workspace-column:has(> .account-card) { max-width: 850px; }
+.word-bank-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.word-bank-filters .search { flex: 1 1 240px; min-width: 0; margin: 0; }
+.word-bank-filters .language-select { min-height: 44px; max-width: 100%; padding-inline: 10px; font-size: 13px; }
+.word-bank-count { margin: 12px 0 8px; }
+.word-bank-card h2 { font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
+.word-bank-save { flex-shrink: 0; gap: 6px; }
+.word-bank-save[data-saved] { background: var(--green-light); color: var(--green); }
+@media (max-width: 600px) {
+  .word-bank-grid { grid-template-columns: 1fr; }
+}
 .training-content .page-heading { margin-bottom: 12px; }
 .training-content .page-heading h1 { margin: 0; font-size: clamp(27px, 3.5vw, 36px); }
 .training-exercise { padding: clamp(16px, 3vw, 24px); }
@@ -1073,45 +1155,50 @@ html[data-theme='dark'] {
 .profile-review h3 { font-size: 16px; font-weight: 700; }
 .daily-card p { margin-top: 3px; color: var(--muted); font-size: 13px; }
 .profile-review { margin: 12px 0 0; }
-.overview-daily {
-  --daily-panel-edge: #3f8d7b;
-  position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-  margin-bottom: 26px;
-  overflow: hidden;
-  border: 1px solid #79b4a4;
-  border-radius: 11px;
-}
-.overview-daily::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  box-shadow: inset 4px 0 var(--daily-panel-edge);
-  pointer-events: none;
-}
-html[data-theme='dark'] .overview-daily {
-  --daily-panel-edge: #72bcaa;
-  border-color: #508e80;
-}
-.overview-daily > :only-child { grid-column: 1 / -1; }
-.overview-daily > section { padding: clamp(16px, 2.4vw, 26px); }
-.overview-daily h2 { font-weight: 700; }
 .word-of-the-day {
+  position: relative;
+  isolation: isolate;
+  padding: clamp(15px, 2.2vw, 20px) clamp(14px, 2vw, 18px);
+  overflow: hidden;
   overflow-wrap: anywhere;
-  background: linear-gradient(110deg, #c8e7dd, #eef7f3);
-  --daily-word-heading: #17473d;
-  --daily-word-badge: #20594d;
+  border: 1px solid #72a98a;
+  border-radius: 12px;
+  box-shadow: inset 4px 0 var(--daily-word-edge);
+  background: linear-gradient(110deg, #afdac0, #eaf5ec);
+  --daily-word-edge: #3e8b63;
+  --daily-word-heading: #123e2c;
+  --daily-word-badge: #185c41;
   --daily-word-badge-text: #effbf6;
-  --daily-word-muted: #34594f;
+  --daily-word-muted: #315646;
+  --daily-word-shine: #e8fff063;
+  --daily-word-shine-edge: #91cbaa20;
 }
 html[data-theme='dark'] .word-of-the-day {
-  background: linear-gradient(110deg, #214b42, var(--surface));
-  --daily-word-heading: #e1f6ed;
-  --daily-word-badge: #b6e1d4;
-  --daily-word-badge-text: #17473d;
-  --daily-word-muted: #bfd9d0;
+  border-color: #559673;
+  background: linear-gradient(110deg, #255d45, var(--surface));
+  --daily-word-edge: #79c49a;
+  --daily-word-heading: #e5f7ea;
+  --daily-word-badge: #bce7c9;
+  --daily-word-badge-text: #123e2c;
+  --daily-word-muted: #c4dfcd;
+  --daily-word-shine: #a4eac629;
+  --daily-word-shine-edge: #79c49a11;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .word-of-the-day::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: linear-gradient(112deg, transparent 20%, var(--daily-word-shine-edge) 36%,
+      var(--daily-word-shine) 49%, var(--daily-word-shine-edge) 62%, transparent 78%);
+    animation: daily-word-shine 6s linear infinite;
+  }
+  @keyframes daily-word-shine {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(100%); }
+  }
 }
 .word-of-the-day h2 {
   display: inline-block;
@@ -1119,18 +1206,20 @@ html[data-theme='dark'] .word-of-the-day {
   border-radius: 6px;
   background: var(--daily-word-badge);
   color: var(--daily-word-badge-text);
-  font-size: 13px;
+  font-size: 12px;
+  font-weight: 700;
 }
 .word-of-the-day .daily-word-term {
-  margin: 8px 0 0;
+  margin: 12px 0 0;
   color: var(--daily-word-heading);
   font-family: Georgia, serif;
-  font-size: clamp(33px, 4vw, 47px);
-  line-height: 1.08;
+  font-size: clamp(32px, 3.6vw, 42px);
+  line-height: 1.04;
 }
-.daily-word-details { margin-top: 8px; max-width: 62ch; font-size: 13px; }
-.daily-word-details p:first-child { margin: 0; color: var(--ink); font-size: 15px; }
+.daily-word-details { margin-top: 12px; max-width: 62ch; font-size: 12px; }
+.daily-word-details p:first-child { margin: 0; color: var(--ink); font-size: 14px; }
 .daily-word-details p + p { margin-top: 6px; color: var(--daily-word-muted); }
+.daily-word-details p > strong { margin-inline-end: 4px; }
 .daily-word-meter { display: flex; }
 .daily-word-meter > span { flex: 1; background: transparent; border-radius: 0; }
 .daily-word-meter > span[data-done='true'] { background: var(--mode-color); }
@@ -1143,8 +1232,15 @@ html[data-theme='dark'] .word-of-the-day {
 }
 .daily-word-status li { color: var(--mode-ink); font-weight: 650; line-height: 1.3; }
 html:not([data-theme='dark']) .daily-word-status [data-mode='fill'] { color: #927000; }
-@media (max-width: 850px) {
-  .overview-grid, .overview-daily { grid-template-columns: minmax(0, 1fr); }
+@media (width > 850px) {
+  .overview-grid { grid-auto-rows: 1fr; row-gap: 26px; }
+}
+@media (520px < width <= 850px) {
+  .overview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .overview-grid > :not([data-mode='repetition'], [data-mode='daily']) { grid-column: 1 / -1; }
+}
+@media (max-width: 520px) {
+  .overview-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
 .nav .nav-check {
@@ -1154,99 +1250,6 @@ html:not([data-theme='dark']) .daily-word-status [data-mode='fill'] { color: #92
   flex-shrink: 0;
 }
 
-.daily-challenge {
-  position: relative;
-  isolation: isolate;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
-  gap: 14px;
-  background: linear-gradient(105deg, #193d2d, #2e6448);
-  color: #fff;
-}
-
-.daily-challenge::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: inherit;
-  pointer-events: none;
-  color: var(--challenge-ink, #b9dfa3);
-  background: var(--mode-pattern);
-  opacity: .10;
-}
-
-.daily-challenge-heading {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-
-.daily-challenge-icon {
-  display: grid;
-  place-items: center;
-  flex: 0 0 42px;
-  height: 42px;
-  border-radius: 10px;
-  background: #d7edb826;
-  color: #e2f5be;
-  font-size: 24px;
-  font-weight: 700;
-}
-
-.daily-challenge h2 { font-size: clamp(18px, 2vw, 23px); line-height: 1.2; }
-.daily-challenge p { margin-top: 3px; color: #e2eee6; font-size: 13px; }
-
-.daily-challenge-action {
-  border-color: transparent;
-  background: #dcf0b5;
-  color: #193d2d;
-}
-
-.daily-challenge-action:focus-visible { outline-color: #dcf0b5; }
-
-.daily-challenge[data-complete='false'] {
-  --challenge-ink: #3e290d;
-  --challenge-muted: #63451d;
-  --challenge-icon-bg: #f7d68c;
-  --challenge-bg: #fff5dc;
-  --challenge-accent-bg: #ffe2a5;
-  background: linear-gradient(105deg, var(--challenge-bg), var(--challenge-accent-bg));
-  color: var(--challenge-ink);
-}
-
-html[data-theme='dark'] .daily-challenge[data-complete='false'] {
-  --challenge-ink: #fff2d6;
-  --challenge-muted: #f1d8ae;
-  --challenge-icon-bg: #775320;
-  --challenge-bg: #3b2b17;
-  --challenge-accent-bg: #5a411f;
-}
-
-.daily-challenge[data-complete='false'] p { color: var(--challenge-muted); }
-.daily-challenge[data-complete='false'] .daily-challenge-icon {
-  background: var(--challenge-icon-bg);
-  color: var(--challenge-ink);
-}
-.daily-challenge[data-complete='false'] .daily-challenge-action {
-  background: #eab354;
-  color: #382407;
-}
-.daily-challenge[data-complete='false'] .daily-challenge-action:focus-visible {
-  outline-color: var(--challenge-ink);
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .daily-challenge-action span { transition: transform .18s ease-out; }
-  .daily-challenge-action:hover span,
-  .daily-challenge-action:focus-visible span { transform: translateX(3px); }
-}
-
-@media (max-width: 650px) {
-  .daily-challenge-action { width: 100%; }
-}
 .hint-controls, .result-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
 .hint-controls { column-gap: 18px; }
 .complete .result-actions { justify-content: center; }
@@ -1384,6 +1387,7 @@ html[data-theme='dark'] .daily-challenge[data-complete='false'] {
 .missed-words h3 { font-size: 13px; font-weight: 700; }
 .missed-words h3 span { color: var(--muted); font-weight: 500; }
 .missed-words dl { display: grid; gap: 9px; margin: 10px 0 12px; }
+.repetition-words dl { margin-bottom: 0; }
 .complete .missed-words .secondary { margin-left: 0; }
 @media (max-width: 650px) {
   .sidebar nav { overflow-y: hidden; }

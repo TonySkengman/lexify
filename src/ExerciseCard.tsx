@@ -17,6 +17,8 @@ type Props = {
   correctStreak: number;
   previouslyMissed: boolean;
   bonusNext: boolean;
+  exampleVisible: boolean;
+  onExampleVisibilityChange: (visible: boolean) => void;
   soundEnabled: boolean;
   onSoundChange: (enabled: boolean) => void;
   pronunciation?: {
@@ -41,6 +43,7 @@ type Props = {
 
 export function ExerciseCard({
   item, language, instruction, label, index, total, saved, correctStreak, previouslyMissed, bonusNext,
+  exampleVisible, onExampleVisibilityChange,
   soundEnabled, onSoundChange, pronunciation, choicePronunciation, onAnswer, onResolve, onSave, onEnd, onAdvance,
 }: Props) {
   const [drafts, setDrafts] = useState({ en: '', sv: '' });
@@ -49,7 +52,6 @@ export function ExerciseCard({
   const [outcome, setOutcome] = useState<{ correct: boolean; response?: string; language: Language } | null>(null);
   const answer = outcome?.response ?? drafts[language];
   const [letterHints, setLetterHints] = useState(0);
-  const [exampleVisible, setExampleVisible] = useState(false);
   const exampleId = useId();
   const { exercise: copy, dailyReview } = translations[language];
   const card = useRef<HTMLElement>(null);
@@ -143,7 +145,7 @@ export function ExerciseCard({
       <div className="hint-controls">
         {exampleHint && <button type="button" className="text-button" aria-expanded={exampleVisible} aria-controls={exampleId}
           onClick={() => {
-            setExampleVisible(visible => !visible);
+            onExampleVisibilityChange(!exampleVisible);
             answerField.current?.focus({ preventScroll: true });
           }}>
           {exampleVisible ? copy.hideExample : copy.showExample}

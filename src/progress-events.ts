@@ -12,6 +12,7 @@ type Challenge = { date: string; question: number; response?: string; total?: nu
 type Attempt = {
   type: 'attempt'; mode: Mode | typeof retiredModes[number]; exercise: string; date: string;
   correct?: boolean;
+  tracksRepetition?: true;
   letterHints?: number;
   challenge?: Challenge;
   quiz?: { level: string; score: number };
@@ -21,8 +22,10 @@ type Attempt = {
 type BonusAttempt = {
   type: 'attempt'; mode: 'daily-word-bonus'; bonusMode: Mode; exercise: string; date: string; correct: boolean;
   challengeDate?: string;
+  tracksRepetition?: true;
 };
-type Action = Attempt | BonusAttempt | { type: 'word'; word: string; review: Review | null }
+type RepetitionAttempt = { type: 'attempt'; mode: 'repetition'; exercise: string; date: string; correct: boolean; exerciseMode?: Mode };
+type Action = Attempt | BonusAttempt | RepetitionAttempt | { type: 'word'; word: string; review: Review | null }
   | { type: 'schedule'; words: string[]; today: string } | { type: 'legacy'; progress: LanguageProgress };
 export type ProgressEvent = Action & { id: string; language: Language; at: number };
 export type DailyAttempts = Partial<Record<string, Attempt & { challenge: Challenge; id: string; language: Language; at: number }>>;
@@ -48,6 +51,8 @@ type Projection = {
   dailyBonusEarned?: Record<Language, Partial<Record<string, true>>>;
   reviews: Record<string, Review | null>;
   misses: Record<string, number>;
+  repetition?: Record<string, { pending: boolean; at: number; mode?: Mode }>;
+  lastMissModes?: Record<string, { mode: Mode; at: number }>;
 };
 
 function newProgressId() {
@@ -60,6 +65,33 @@ export function newEvent(language: Language, action: Action, id = newProgressId(
 
 export function emptyProjection(): Projection {
   return { legacy: emptyProgress(), practice: emptyProgress(), daily: { en: {}, sv: {} }, reviews: {}, misses: {} };
+}
+
+function repetitionQueue(projection: Projection): NonNullable<Projection['repetition']> {
+  // Start with unresolved misses in older accounts and guest histories.
+  return projection.repetition ?? Object.fromEntries(Object.keys(projection.misses)
+    .map(word => [word, { pending: true, at: 0 }]));
+}
+
+export function wordsToRepeat(projection: Projection) {
+  return Object.entries(repetitionQueue(projection)).filter(([, entry]) => entry.pending)
+    .sort(([, first], [, second]) => first.at - second.at)
+    .map(([id, entry]) => ({ id, mode: entry.mode ?? projection.lastMissModes?.[id]?.mode ?? 'reverse' }));
+}
+
+function recordRepetition(projection: Projection, exercise: string, pending: boolean, at: number, mode?: Mode) {
+  const repetition = repetitionQueue(projection);
+  const word = wordId(exercise);
+  const previous = repetition[word];
+  // Keep the latest answer when an offline device uploads older events.
+  if (previous && (previous.at > at || (previous.at === at && !previous.pending))) return repetition;
+  return { ...repetition, [word]: { pending, at, mode: mode ?? previous?.mode } };
+}
+
+function rememberMissMode(projection: Projection, id: string, mode: Mode, at: number) {
+  const previous = projection.lastMissModes?.[id];
+  if (previous && previous.at > at) return projection.lastMissModes;
+  return { ...projection.lastMissModes, [id]: { mode, at } };
 }
 
 function maxValues(first: Record<string, number>, second: Record<string, number>) {
@@ -140,6 +172,10 @@ export function applyProgressEvent(projection: Projection, event: ProgressEvent)
     return { ...projection, reviews };
   }
 
+  if (event.mode === 'repetition') {
+    return { ...projection, repetition: recordRepetition(projection, event.exercise, !event.correct, event.at, event.exerciseMode) };
+  }
+
   if (event.mode === 'daily-word-bonus') {
     const bonuses = projection.bonuses ?? { en: {}, sv: {} };
     const key = dailyBonusKey(event.date, event.bonusMode, event.challengeDate);
@@ -147,6 +183,9 @@ export function applyProgressEvent(projection: Projection, event: ProgressEvent)
     if (previous === 'correct' || previous === 'incorrect') return projection;
     const result = event.correct ? 'correct' : 'incorrect';
     const next = { ...projection, bonuses: { ...bonuses, [language]: { ...bonuses[language], [key]: result } } };
+    if (event.tracksRepetition && !event.correct) {
+      next.repetition = recordRepetition(projection, event.exercise, true, event.at, event.bonusMode);
+    }
     if (event.correct && event.challengeDate) {
       const earned = projection.dailyBonusEarned ?? { en: {}, sv: {} };
       next.dailyBonusEarned = { ...earned, [language]: { ...earned[language], [event.challengeDate]: true } };
@@ -169,6 +208,12 @@ export function applyProgressEvent(projection: Projection, event: ProgressEvent)
   const seenId = `${event.mode}:${id}`;
   updated.seen[seenId] = Math.max(practice.seen[seenId] ?? 0, event.at);
   let next = { ...projection, misses, practice: { ...projection.practice, [language]: updated } };
+  const missMode = event.correct === false && isTrainingMode(event.mode) ? event.mode : undefined;
+  if (missMode) next.lastMissModes = rememberMissMode(projection, id, missMode, event.at);
+  if (event.tracksRepetition) {
+    next.repetition = event.challenge && missMode
+      ? recordRepetition(projection, id, true, event.at, missMode) : repetitionQueue(projection);
+  }
   if (key && event.challenge) {
     updated.challenges = maxValues(practice.challenges, { [event.challenge.date]: event.challenge.question });
     next.daily = { ...projection.daily, [language]: { ...projection.daily[language], [key]: { ...event, challenge: event.challenge } } };
@@ -235,6 +280,7 @@ function object(value: unknown): Record<string, unknown> {
 const safeString = (value: unknown): value is string => typeof value === 'string' && /^[\wåäö: -]{1,100}$/.test(value) && !['__proto__', 'constructor', 'prototype'].includes(value);
 const dateString = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
 const integer = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+const isTrainingMode = (value: unknown): value is Mode => modes.some(mode => mode.id === value);
 
 function validReview(value: unknown): value is Review {
   const review = object(value);
@@ -268,16 +314,23 @@ export function parseEvent(value: unknown): ProgressEvent | null {
   if (event.type === 'schedule' && dateString(event.today) && Array.isArray(event.words)) {
     return { ...base, type: 'schedule', today: event.today, words: event.words.filter(safeString) };
   }
+  if (event.type === 'attempt' && event.mode === 'repetition' &&
+    safeString(event.exercise) && dateString(event.date) && typeof event.correct === 'boolean') {
+    return { ...base, type: 'attempt', mode: 'repetition', exercise: event.exercise, date: event.date, correct: event.correct,
+      ...(isTrainingMode(event.exerciseMode) && { exerciseMode: event.exerciseMode }) };
+  }
   if (event.type === 'attempt' && event.mode === 'daily-word-bonus' &&
     safeString(event.exercise) && dateString(event.date) && typeof event.correct === 'boolean') {
     const mode = modes.find(mode => mode.id === event.bonusMode);
     if (mode) return { ...base, type: 'attempt', mode: 'daily-word-bonus', bonusMode: mode.id,
       exercise: event.exercise, date: event.date, correct: event.correct,
+      ...(event.tracksRepetition === true && { tracksRepetition: true }),
       ...(dateString(event.challengeDate) && { challengeDate: event.challengeDate }) };
   }
   const mode = storedModes.find(mode => mode === event.mode);
   if (event.type !== 'attempt' || !mode || !safeString(event.exercise) || !dateString(event.date)) return null;
   const attempt: ProgressEvent = { ...base, type: 'attempt', mode, exercise: event.exercise, date: event.date };
+  if (event.tracksRepetition === true) attempt.tracksRepetition = true;
   if (typeof event.correct === 'boolean') attempt.correct = event.correct;
   if (mode === 'reverse' && integer(event.letterHints) && event.letterHints > 0) attempt.letterHints = event.letterHints;
   const challenge = object(event.challenge);

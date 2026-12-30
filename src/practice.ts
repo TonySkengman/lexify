@@ -3,7 +3,7 @@ import { contrasts } from './additional-words';
 import { dailyContexts, dailyWordBanks } from './practice-content';
 import { originalDailyPairs } from './daily-vocabulary';
 import type { LanguageProgress } from './progress';
-import { bundledPracticeBanks, pairedDailyWords, wordForDate } from './vocabulary';
+import { bundledPracticeBanks, pairedDailyWords, wordForDate, type PracticeBank } from './vocabulary';
 
 export type PracticeItem = {
   id: string;
@@ -132,6 +132,21 @@ export function weakWordItems(language: Language, progress: LanguageProgress, to
       || (isDue(a) && isDue(b) ? progress.saved[a.id].due.localeCompare(progress.saved[b.id].due) : 0)
       || misses(b) - misses(a))
     .slice(0, 5).map(word => reverseItem(word, bank.contexts.get(word.id)?.[0]));
+}
+
+export type RepetitionRoundSize = RoundSize | 'all';
+
+export function repetitionItems(words: { word: Word; mode: Mode }[], bank: PracticeBank, size: RepetitionRoundSize = 'all') {
+  const limit = size === 'all' ? words.length : size;
+  const items: PracticeItem[] = [];
+  for (const { word, mode } of words) {
+    if (items.length === limit) break;
+    const context = bank.contexts.get(word.id)?.[0];
+    if (mode === 'quiz') items.push(quizItem(word, bank.words));
+    else if (mode === 'reverse') items.push(reverseItem(word, context));
+    else if (context) items.push(fillItem(word, context, bank.words, Math.random));
+  }
+  return items;
 }
 
 export function practiceItems(mode: Exclude<Mode, 'quiz'>, language: Language, wordIds: string[], progress: LanguageProgress, today: string, bank = bundledPracticeBanks[language], size: RoundSize = defaultRoundSize) {

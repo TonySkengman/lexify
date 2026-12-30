@@ -62,6 +62,14 @@ export function localizedWord(word: Word, language: Language): Word {
   return local ? { ...word, ...local, id } : word;
 }
 
+export function wordMatchesSearch(word: Word, search: string) {
+  const query = search.trim().normalize('NFC');
+  return !query || (['en', 'sv'] as const).some(language => {
+    const { term, definition } = localizedWord(word, language);
+    return `${term} ${definition}`.normalize('NFC').toLocaleLowerCase(language).includes(query.toLocaleLowerCase(language));
+  });
+}
+
 // Both views use the same order, difficulty and review pool, including words
 // that previously existed in only one of the two practice lists.
 export function sharedBank(banks: Record<Language, PracticeBank>, language: Language): PracticeBank {

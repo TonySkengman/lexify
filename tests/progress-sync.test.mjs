@@ -19,7 +19,7 @@ after(async () => {
   await server.close();
   await rm(cacheDir, { recursive: true, force: true });
 });
-const { applyProgressEvent, emptyProjection, newEvent, parseEvent, sharedDailyAttempts, visibleProgress } = await server.ssrLoadModule('/src/progress-events.ts');
+const { applyProgressEvent, emptyProjection, newEvent, parseEvent, sharedDailyAttempts, visibleProgress, wordsToRepeat } = await server.ssrLoadModule('/src/progress-events.ts');
 const { DailyChallengeResult } = await server.ssrLoadModule('/src/DailyChallengeResult.tsx');
 const { DailyWordBonus } = await server.ssrLoadModule('/src/DailyWordBonus.tsx');
 const { ExitExerciseDialog } = await server.ssrLoadModule('/src/ExitExerciseDialog.tsx');
@@ -27,17 +27,18 @@ const { selectPronunciationVoice } = await server.ssrLoadModule('/src/usePronunc
 const { dailyQuests, earnedQuestXp, newQuestRewards } = await server.ssrLoadModule('/src/daily-quests.ts');
 const { profileXp, profileXpByDate, xpHistory, xpLevel } = await server.ssrLoadModule('/src/profile-xp.ts');
 const { RoundResult } = await server.ssrLoadModule('/src/RoundResult.tsx');
+const { WordBank } = await server.ssrLoadModule('/src/WordBank.tsx');
 const { DailyWordQuest, WordOfTheDay } = await server.ssrLoadModule('/src/WordOfTheDay.tsx');
 const { greetingPeriod, selectGreeting } = await server.ssrLoadModule('/src/greetings.ts');
 const { dailyModeKey, emptyProgress, recordAttempt, reviewAnswer, sharedActivity, sharedDailyBonuses } = await server.ssrLoadModule('/src/progress.ts');
-const { dailyItems, dailyWordItem, legacyDailyItems, matchesWord, practiceItems, quizItems, weakWordItems } = await server.ssrLoadModule('/src/practice.ts');
+const { dailyItems, dailyWordItem, legacyDailyItems, matchesWord, practiceItems, quizItems, repetitionItems, weakWordItems } = await server.ssrLoadModule('/src/practice.ts');
 const { contrasts } = await server.ssrLoadModule('/src/additional-words.ts');
 const { levelsByLanguage, wordBanks } = await server.ssrLoadModule('/src/practice-content.ts');
 const { bankFromRows, bundledPracticeBanks, bundledVocabulary, pairedDailyWords, syncedPracticeBank, withDailyWords, wordForDate } = await server.ssrLoadModule('/src/vocabulary.ts');
-const { bilingualRound, wordId, sharedBank } = await server.ssrLoadModule('/src/bilingual-practice.ts');
+const { bilingualRound, wordId, sharedBank, wordMatchesSearch } = await server.ssrLoadModule('/src/bilingual-practice.ts');
 const { roundSizes, quizScoreKey } = await server.ssrLoadModule('/src/content.ts');
 const {
-  cloudOutbox, cloudOutboxGroups, guestProjection, readCloud, saveCloud, writeCloudEvent, writeCloudRound, writeGuest, writeGuestRound,
+  cloudOutbox, cloudOutboxGroups, guestProjection, progressUploadBatches, readCloud, saveCloud, writeCloudEvent, writeCloudRound, writeGuest, writeGuestRound,
 } = await server.ssrLoadModule('/src/progress-storage.ts');
 const { useWorkspaceProgress } = await server.ssrLoadModule('/src/useWorkspaceProgress.ts');
 const storage = new Map();
@@ -57,7 +58,7 @@ test('uses the app dialog with clear actions to continue or end an exercise', ()
     language: 'sv', onContinue: () => {}, onExit: () => {},
   }));
   assert.match(html, /<dialog[^>]+aria-labelledby="exit-dialog-title"/);
-  assert.match(html, /Dina framsteg i den här omgången sparas inte/);
+  assert.match(html, /Resultatet för den här rundan sparas inte/);
   assert.match(html, /Fortsätt öva<\/button><button[^>]+>Avsluta övningen/);
 });
 
@@ -635,6 +636,26 @@ test('sync keeps a completed round together and removes its queue entry after ac
   assert.equal(visibleProgress(cache.projection).sv.completed, 2);
 });
 
+test('uploads a long repetition round in bounded batches without changing the saved round', () => {
+  storage.clear();
+  const accountId = 'long-round-account';
+  const bank = sharedBank(bundledPracticeBanks, 'en');
+  const queue = bank.words.slice(0, 205).map(word => ({ word, mode: 'reverse' }));
+  const items = repetitionItems(queue, bank);
+  assert.equal(items.length, 205);
+  assert.deepEqual(repetitionItems(queue, bank, 5), items.slice(0, 5));
+  assert.equal(repetitionItems(queue.slice(0, 3), bank, 20).length, 3);
+
+  const round = items.map(item => newEvent('en', { ...attempt, mode: item.mode, exercise: item.id, correct: true }));
+  assert.equal(writeCloudRound(accountId, round), true);
+  const groups = cloudOutboxGroups(accountId, readCloud(accountId));
+  assert.deepEqual(groups, [round]);
+  const batches = [...progressUploadBatches(groups)];
+  assert.deepEqual(batches.map(batch => batch.length), [100, 100, 5]);
+  assert.deepEqual(batches.flat(), round);
+  assert.deepEqual([...progressUploadBatches([round.slice(0, 95), round.slice(95, 105)])].map(batch => batch.length), [95, 10]);
+});
+
 test('preserves retired attempts and review schedules when replaying saved history', () => {
   storage.clear();
   const previous = { due: date, interval: 1 };
@@ -822,6 +843,62 @@ test('syncs missed words across modes and gives due reviews priority across diff
   assert.deepEqual(weakWordItems('en', after, date).map(item => item.id), ['perfunctory']);
 });
 
+test('persists one repetition entry per word until a correct answer in its own round', () => {
+  storage.clear();
+  const [en, sv] = [pairedDailyWords.en[0].id, pairedDailyWords.sv[0].id];
+  const id = wordId(en);
+  const result = (language, exercise, correct, at, exerciseMode) => ({
+    ...newEvent(language, { ...attempt, mode: 'repetition', exercise, correct, exerciseMode }), at,
+  });
+  const miss = result('en', en, false, 10, 'quiz');
+  assert.equal(parseEvent(miss).exerciseMode, 'quiz');
+  [miss, result('sv', sv, false, 20, 'fill')].forEach(writeGuest);
+  assert.deepEqual(wordsToRepeat(guestProjection()), [{ id, mode: 'fill' }]);
+  assert.equal(visibleProgress(guestProjection()).en.completed, 0);
+
+  const regularCorrect = { ...newEvent('en', { ...attempt, exercise: en, correct: true, tracksRepetition: true }), at: 30 };
+  writeGuestRound([regularCorrect]);
+  assert.deepEqual(wordsToRepeat(guestProjection()), [{ id, mode: 'fill' }]);
+  const bank = sharedBank(bundledPracticeBanks, 'sv');
+  const items = repetitionItems([{ word: bank.words.find(word => word.id === id), mode: 'fill' }], bank);
+  assert.deepEqual(items.map(item => [item.mode, item.id]), [['fill', id]]);
+
+  writeGuest(result('sv', sv, true, 40));
+  const cleared = guestProjection();
+  assert.deepEqual(wordsToRepeat(cleared), []);
+  assert.deepEqual(wordsToRepeat(applyProgressEvent(cleared, parseEvent(miss))), []);
+  writeGuest(result('en', en, false, 50, 'reverse'));
+  assert.deepEqual(wordsToRepeat(guestProjection()), [{ id, mode: 'reverse' }]);
+
+  const legacyMiss = parseEvent(newEvent('en', { ...attempt, exercise: en, correct: false }));
+  const legacy = applyProgressEvent(emptyProjection(), legacyMiss);
+  assert.deepEqual(wordsToRepeat(applyProgressEvent(legacy, parseEvent(regularCorrect))), [{ id, mode: 'quiz' }]);
+  const oldQueuedMiss = parseEvent(result('sv', sv, false, 10));
+  assert.deepEqual(wordsToRepeat(applyProgressEvent(emptyProjection(), oldQueuedMiss)), [{ id, mode: 'reverse' }]);
+  assert.deepEqual(wordsToRepeat(applyProgressEvent(legacy, oldQueuedMiss)), [{ id, mode: 'quiz' }]);
+});
+
+test('builds a mixed repetition round in the modes of incorrect daily and bonus answers', () => {
+  const questions = dailyItems('en', date).slice(0, 3);
+  const bonus = dailyItems('en', date)[3];
+  const events = questions.map((daily, index) => newEvent('en', { ...attempt, mode: daily.mode, exercise: daily.id,
+    correct: false, tracksRepetition: true, challenge: { date, question: index + 1 } }));
+  events.push(newEvent('en', { ...attempt, mode: 'daily-word-bonus', bonusMode: bonus.mode, exercise: bonus.id,
+    correct: false, tracksRepetition: true }));
+  const projection = events.map(parseEvent).reduce(applyProgressEvent, emptyProjection());
+  const queued = wordsToRepeat(projection);
+  assert.deepEqual(queued, [...questions, bonus].map(item => ({ id: wordId(item.id), mode: item.mode })));
+  const bank = sharedBank(bundledPracticeBanks, 'en');
+  const items = repetitionItems(queued.map(({ id, mode }) => ({ word: bank.words.find(word => word.id === id), mode })), bank);
+  const round = bilingualRound(items, 'en', bank);
+  assert.deepEqual(round.map(({ mode }) => mode), ['quiz', 'fill', 'reverse', 'quiz']);
+  for (const item of round) {
+    assert.equal(item.translation.mode, item.mode);
+    if (item.choices) assert.ok(item.choices.includes(item.answer));
+    if (item.mode === 'fill') assert.match(item.prompt, /___/);
+  }
+});
+
 test('supports every practice length in both languages and keeps due words first', () => {
   for (const language of ['en', 'sv']) {
     const [selected, other] = levelsByLanguage[language];
@@ -908,6 +985,25 @@ test('shares the entire catalog and review queue, including words unique to eith
       }
     }
   }
+});
+
+test('shows the full word bank, with difficulty options and the shared saved-word state', () => {
+  const bank = sharedBank(bundledPracticeBanks, 'sv');
+  const [en, sv] = [pairedDailyWords.en[0], pairedDailyWords.sv[0]];
+  const id = wordId(sv.id);
+  const saved = fold([newEvent('en', { type: 'word', word: en.id, review: { due: date, interval: 0 } })]).sv.saved;
+  const word = bank.words.find(word => word.id === id);
+  assert.ok(wordMatchesSearch(word, ` ${en.term.toUpperCase()} `));
+  assert.ok(wordMatchesSearch(word, sv.definition.normalize('NFD')));
+  assert.equal(wordMatchesSearch(word, 'no_such_word'), false);
+
+  const html = renderToStaticMarkup(createElement(WordBank, { bank, language: 'sv', saved, onToggleWord: () => {} }));
+  assert.match(html, /<h1>Ordbanken<\/h1>/);
+  assert.match(html, /<option value="" selected="">Alla svårighetsgrader<\/option>/);
+  assert.match(html, /<option value="Expert">Avancerad<\/option>/);
+  assert.equal((html.match(/<article /g) ?? []).length, bank.words.length);
+  assert.equal((html.match(/data-saved="true"/g) ?? []).length, 1);
+  assert.ok(html.includes(`Sparat. Ta bort ${sv.term}`));
 });
 
 test('replays saves, reviews, misses, removals and stale offline answers across both IDs', () => {

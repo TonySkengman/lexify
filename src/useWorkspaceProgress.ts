@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { applyProgressEvent, emptyProjection, parseEvent, sharedDailyAttempts, visibleProgress, type ProgressEvent } from './progress-events';
+import { applyProgressEvent, emptyProjection, parseEvent, sharedDailyAttempts, visibleProgress, wordsToRepeat, type ProgressEvent } from './progress-events';
 import {
-  cloudCacheVersion, cloudOutbox, cloudOutboxGroups, guestProjection, isProgressKey, readCloud, saveCloud,
+  cloudCacheVersion, cloudOutbox, cloudOutboxGroups, guestProjection, isProgressKey, progressUploadBatches, readCloud, saveCloud,
   writeCloudEvent, writeCloudRound, writeGuest, writeGuestRound,
 } from './progress-storage';
 import { supabase } from './supabase';
@@ -35,26 +35,12 @@ export function useWorkspaceProgress(userId?: string) {
         requested.current = false;
         let next = readCloud(userId);
         const pending = cloudOutboxGroups(userId, next);
-        // Replay older caches in server order to reconcile bilingual reviews and XP.
+        // Replay older caches in server order to restore the full progress projection.
         if (next.version !== cloudCacheVersion) {
           next = { ...next, cursor: 0, projection: emptyProjection(), version: cloudCacheVersion };
         }
         const acknowledged = new Set(pending.flat().map(event => event.id));
-        let batch: ProgressEvent[] = [];
-        let bytes = 2;
-        const encoder = new TextEncoder();
-        for (const group of pending) {
-          const size = group.reduce((sum, event) => sum + encoder.encode(JSON.stringify(event)).length + 1, 0);
-          if (batch.length && (batch.length + group.length > 100 || bytes + size > 200_000)) {
-            await uploadProgress(userId, batch);
-            if (!active.current) return;
-            batch = [];
-            bytes = 2;
-          }
-          batch.push(...group);
-          bytes += size;
-        }
-        if (batch.length) {
+        for (const batch of progressUploadBatches(pending)) {
           await uploadProgress(userId, batch);
           if (!active.current) return;
         }
@@ -132,7 +118,7 @@ export function useWorkspaceProgress(userId?: string) {
   const projection = userId && cache ? cloudOutbox(userId, cache).reduce(applyProgressEvent, cache.projection) : guest;
   const progress = visibleProgress(projection);
   return {
-    progress, dailyAttempts: sharedDailyAttempts(projection.daily), dailyBonuses: projection.bonuses,
+    progress, dailyAttempts: sharedDailyAttempts(projection.daily), dailyBonuses: projection.bonuses, repetition: wordsToRepeat(projection),
     dispatch, commitRound, status, sync,
   };
 }

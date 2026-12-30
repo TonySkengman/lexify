@@ -72,7 +72,7 @@ export function writeGuestRound(events: ProgressEvent[]) {
 }
 
 export type CloudCache = { cursor: number; projection: Projection; acknowledged: string[]; version?: number };
-export const cloudCacheVersion = 6;
+export const cloudCacheVersion = 7;
 const cloudKey = (userId: string) => `lexify-cloud-cache:${userId}`;
 const outboxPrefix = (userId: string) => `lexify-cloud-outbox:${userId}:`;
 
@@ -90,6 +90,37 @@ export function cloudOutboxGroups(userId: string, cache: CloudCache) {
   return eventGroups(outboxPrefix(userId))
     .map(group => group.filter(event => !acknowledged.has(event.id)))
     .filter(group => group.length > 0);
+}
+
+export function* progressUploadBatches(groups: ProgressEvent[][]) {
+  const maxEvents = 100;
+  const maxBytes = 200_000;
+  const encoder = new TextEncoder();
+  let batch: ProgressEvent[] = [];
+  let bytes = 2;
+
+  for (const group of groups) {
+    const sizes = group.map(event => encoder.encode(JSON.stringify(event)).length + 1);
+    const groupBytes = sizes.reduce((total, size) => total + size, 0);
+    if (batch.length && (batch.length + group.length > maxEvents || bytes + groupBytes > maxBytes)) {
+      yield batch;
+      batch = [];
+      bytes = 2;
+    }
+
+    // Keep a round in one request whenever it fits. Longer rounds retain their event IDs across retries.
+    for (const [index, event] of group.entries()) {
+      const size = sizes[index];
+      if (batch.length && (batch.length === maxEvents || bytes + size > maxBytes)) {
+        yield batch;
+        batch = [];
+        bytes = 2;
+      }
+      batch.push(event);
+      bytes += size;
+    }
+  }
+  if (batch.length) yield batch;
 }
 
 export function writeCloudEvent(userId: string, event: ProgressEvent) {

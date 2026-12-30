@@ -1,7 +1,7 @@
 import { StrictMode, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { User } from '@supabase/supabase-js';
-import { bilingualRound, localizedWord, wordId, type RoundItem } from './bilingual-practice';
+import { bilingualRound, localizedWord, wordId, wordMatchesSearch, type RoundItem } from './bilingual-practice';
 import { Account } from './Account';
 import { playAnswerSound } from './answer-sound';
 import { dailyAnswers, DailyChallengeResult } from './DailyChallengeResult';
@@ -13,8 +13,9 @@ import { ExitExerciseDialog } from './ExitExerciseDialog';
 import { displayName, greetingPeriod } from './greetings';
 import { LanguagePicker } from './LanguagePicker';
 import { OverviewGreeting } from './OverviewGreeting';
+import { OverviewModeCard } from './OverviewModeCard';
 import { ProfileXpHistory } from './ProfileXpHistory';
-import { dailyChallengeSize, dailyItems, dailyWordItem, practiceItems, quizItems, weakWordItems, type PracticeItem } from './practice';
+import { dailyChallengeSize, dailyItems, dailyWordItem, practiceItems, quizItems, repetitionItems, weakWordItems, type PracticeItem, type RepetitionRoundSize } from './practice';
 import { dateKey, reviewAnswer, sharedActivity, sharedDailyBonuses, streak } from './progress';
 import { dailyBonusKey, dailyResponseLimit, newEvent, type ProgressEvent } from './progress-events';
 import { answerXpAfterHints, profileXp, profileXpByDate, xpLevel, xpPerCorrectAnswer, xpPerCorrectBonus, xpPerLevel } from './profile-xp';
@@ -23,13 +24,14 @@ import { supabase } from './supabase';
 import { translations } from './translations';
 import { usePronunciation } from './usePronunciation';
 import { useVocabulary } from './useVocabulary';
+import { WordBank } from './WordBank';
 import { DailyWordQuest, WordOfTheDay } from './WordOfTheDay';
 import { useWorkspaceProgress } from './useWorkspaceProgress';
 import './styles.css';
 
 const dailyPracticeGoal = 5;
 
-type View = 'home' | 'collection' | 'daily' | 'weak' | 'account' | Mode;
+type View = 'home' | 'collection' | 'word-bank' | 'daily' | 'weak' | 'repetition' | 'account' | Mode;
 type Session = {
   items: RoundItem[]; sourceLanguage?: Language; index: number; score: number; correctStreak: number;
   attempts: ProgressEvent[];
@@ -40,6 +42,7 @@ type Session = {
   | { kind: 'quiz'; level: DifficultyLevel; roundSize: RoundSize; missed: string[]; retry: boolean; newRecord?: boolean }
   | { kind: 'daily'; date: string; finishedHere?: boolean }
   | { kind: 'weak' }
+  | { kind: 'repetition' }
 );
 const initialRound = { index: 0, score: 0, correctStreak: 0, answerXp: 0, rewards: [], attempts: [] };
 
@@ -51,9 +54,9 @@ function remember(key: string, value: string) {
   try { localStorage.setItem(key, value); } catch { /* Storage is optional. */ }
 }
 
-function preferredRoundSize(mode: Mode): RoundSize {
+function savedRoundSize(mode: Mode | 'repetition') {
   const saved = preference(`lexify-round-size-${mode}`);
-  return roundSizes.find(size => String(size) === saved) ?? defaultRoundSize;
+  return roundSizes.find(size => String(size) === saved);
 }
 
 function App() {
@@ -78,7 +81,7 @@ function App() {
 }
 
 function Workspace({ user, language, onLanguageChange }: { user: User | null; language: Language; onLanguageChange: (language: Language) => void }) {
-  const { progress: allProgress, dailyAttempts, dailyBonuses, dispatch, commitRound, status, sync } = useWorkspaceProgress(user?.id);
+  const { progress: allProgress, dailyAttempts, dailyBonuses, repetition, dispatch, commitRound, status, sync } = useWorkspaceProgress(user?.id);
   const [session, setSession] = useState<Session | null>(null);
   const sourceLanguage = session?.sourceLanguage ?? language;
   const bank = useVocabulary(sourceLanguage);
@@ -86,6 +89,7 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
   const [dark, setDark] = useState(() => preference('lexify-theme') === 'dark');
   const [backgroundMotion, setBackgroundMotion] = useState(() => preference('lexify-background-motion') !== 'off');
   const [soundEnabled, setSoundEnabled] = useState(() => preference('lexify-answer-sound') !== 'off');
+  const [exampleVisible, setExampleVisible] = useState(() => preference('lexify-show-example') === 'on');
   const [autoPronunciation, setAutoPronunciation] = useState(() => preference('lexify-auto-pronunciation') === 'on');
   const [readSelectedWord, setReadSelectedWord] = useState(() => preference('lexify-read-selected-word') === 'on');
   const speech = usePronunciation();
@@ -95,10 +99,11 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
   const [hasReturnedToOverview, setHasReturnedToOverview] = useState(false);
   const [exitDestination, setExitDestination] = useState<View | null>(null);
   const [selectedRoundSizes, setSelectedRoundSizes] = useState<Record<Mode, RoundSize>>(() => ({
-    quiz: preferredRoundSize('quiz'),
-    fill: preferredRoundSize('fill'),
-    reverse: preferredRoundSize('reverse'),
+    quiz: savedRoundSize('quiz') ?? defaultRoundSize,
+    fill: savedRoundSize('fill') ?? defaultRoundSize,
+    reverse: savedRoundSize('reverse') ?? defaultRoundSize,
   }));
+  const [repetitionRoundSize, setRepetitionRoundSize] = useState<RepetitionRoundSize>(() => savedRoundSize('repetition') ?? 'all');
   const [today, setToday] = useState(dateKey);
   const [period, setPeriod] = useState(() => greetingPeriod(new Date()));
   const [search, setSearch] = useState('');
@@ -150,6 +155,11 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
   const lastLevel = activeMode && !session ? (preference(`lexify-last-level-${activeMode.id}`)
     ?? preference(`lexify-last-level-en-${activeMode.id}`) ?? preference(`lexify-last-level-sv-${activeMode.id}`)) : null;
   const saved = words.filter(word => progress.saved[word.id]);
+  const wordById = new Map(bank.words.map(word => [word.id, word]));
+  const repetitionWords = repetition.flatMap(({ id, mode }) => {
+    const word = wordById.get(id);
+    return word && (mode !== 'fill' || bank.contexts.get(id)?.length) ? [{ word, mode }] : [];
+  });
   const due = saved.filter(word => progress.saved[word.id].due <= today);
   const nextReview = due.length === 0 ? saved.map(word => progress.saved[word.id].due).sort()[0] : undefined;
   const nextReviewDate = nextReview ? new Date(nextReview) : undefined;
@@ -165,14 +175,15 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
   const levelXpLabel = copy.xpProgress(levelXp, xpPerLevel);
   const questCopy = copy.dailyQuests;
   const pageTitles = {
-    home: copy.overview, collection: copy.vocabulary, daily: copy.dailyChallenge, weak: copy.weakPractice, account: copy.profile,
+    home: copy.overview, collection: copy.vocabulary, 'word-bank': copy.wordBank.title, daily: copy.dailyChallenge, weak: copy.weakPractice,
+    repetition: copy.repetition, account: copy.profile,
     quiz: copy.modes.quiz.name, fill: copy.modes.fill.name, reverse: copy.modes.reverse.name,
   };
   const pageTitle = pageTitles[view];
   const current = session?.items[session.index];
   const item = translated && current?.translation ? current.translation : current;
   const exerciseInProgress = Boolean(item);
-  const useWorkspaceColumn = activeMode || view === 'daily' || view === 'collection' || view === 'weak' || view === 'account';
+  const useWorkspaceColumn = view !== 'home';
   const done = Boolean(session?.items.length && session.index >= session.items.length);
   const bonus = session?.bonus;
   const challengeDate = session?.kind === 'daily' ? session.date : undefined;
@@ -230,6 +241,11 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
     remember('lexify-answer-sound', enabled ? 'on' : 'off');
   }
 
+  function changeExampleVisibility(visible: boolean) {
+    setExampleVisible(visible);
+    remember('lexify-show-example', visible ? 'on' : 'off');
+  }
+
   function changeAutoPronunciation(enabled: boolean) {
     setAutoPronunciation(enabled);
     remember('lexify-auto-pronunciation', enabled ? 'on' : 'off');
@@ -279,6 +295,12 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
     setView('weak');
   }
 
+  function startRepetition() {
+    const items = bilingualRound(repetitionItems(repetitionWords, bank, repetitionRoundSize), sourceLanguage, bank);
+    if (!items.length) return;
+    openExercise({ ...initialRound, sourceLanguage, kind: 'repetition', items });
+  }
+
   function startDaily(exerciseLanguage = language, date = dateKey()) {
     const items = dailyItems(exerciseLanguage, date);
     setToday(dateKey());
@@ -302,6 +324,15 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
     dispatch(newEvent(sourceLanguage, { type: 'schedule', words: missedWords.map(word => word.id), today: dateKey() }));
   }
 
+  function resolveAnswer(correct: boolean, response: string, letterHints: number) {
+    if (!session || !item) return;
+    if (session.kind === 'daily') saveDailyAnswer(correct, response, letterHints);
+    else if (!correct || session.kind === 'repetition') {
+      dispatch(newEvent(sourceLanguage, { type: 'attempt', mode: 'repetition', exercise: item.id,
+        exerciseMode: item.mode, date: dateKey(), correct }));
+    }
+  }
+
   function saveDailyAnswer(correct: boolean, response: string, letterHints: number) {
     if (session?.kind !== 'daily' || !item) return;
     const now = new Date();
@@ -310,6 +341,7 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
     const review = item.mode === 'reverse' ? reviewAnswer(progress.saved[wordId(item.id)], correct, now) : undefined;
     dispatch(newEvent(language, {
       type: 'attempt', mode: item.mode, exercise: item.id, date: dateKey(now), correct,
+      tracksRepetition: true,
       challenge: { date: session.date, question, total: session.items.length, response: response.trim().slice(0, dailyResponseLimit) },
       ...(letterHints > 0 && { letterHints }),
       review: review && { word: item.id, ...review },
@@ -337,6 +369,7 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
       const review = item.mode === 'reverse' ? reviewAnswer(progress.saved[wordId(item.id)], correct, now) : undefined;
       next.attempts = [...next.attempts, newEvent(sourceLanguage, {
         type: 'attempt', mode: item.mode, exercise: item.id, date, correct,
+        tracksRepetition: true,
         ...(letterHints > 0 && { letterHints }),
         review: review && { word: item.id, ...review },
         quiz: quizKey ? { level: quizKey, score: next.score } : undefined,
@@ -344,7 +377,7 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
     }
     if (finished) {
       const bonusDate = challengeDate ?? date;
-      if (!bonuses[dailyBonusKey(bonusDate, item.mode, challengeDate)]) {
+      if (next.kind !== 'repetition' && !bonuses[dailyBonusKey(bonusDate, item.mode, challengeDate)]) {
         const bonusItem = dailyWordItem(item.mode, language, bonusDate);
         if (bonusItem) next.bonus = { date: bonusDate, item: bonusItem };
       }
@@ -364,28 +397,33 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
     openExercise(next);
   }
 
-  const visibleWords = saved.filter(word => !search.trim() || (['en', 'sv'] as const).some(locale => {
-    const local = localizedWord(word, locale);
-    return `${local.term} ${local.definition}`.toLocaleLowerCase(locale).includes(search.trim().toLocaleLowerCase(locale));
-  }));
-  const dailyAction = dailyFinished ? copy.viewDailyResult : dailyCompleted ? copy.continueChallenge : copy.startChallenge;
+  const visibleWords = saved.filter(word => wordMatchesSearch(word, search));
   const accountCard = <Account user={user} language={language} status={status} onSync={() => { void sync(); }} />;
-  const pageMode = view === 'daily' ? 'daily' : activeMode?.id;
+  const pageMode = view === 'daily' || view === 'repetition' ? view : activeMode?.id;
   return <div className="app-shell" data-mode={pageMode} data-mode-entry={activeMode && !session ? true : undefined}>
     <aside className="sidebar">
       <button className="brand" onClick={() => navigate('home')}><span className="brand-mark">L<span>.</span></span><span>Lexify<small>{copy.tagline}</small></span></button>
       <nav aria-label={copy.mainNavigation}>
         <div className="nav-caption">{copy.startSection}</div>
         <button className={view === 'home' ? 'nav active' : 'nav'} onClick={() => navigate('home')}><span aria-hidden="true">⌂</span>{copy.overview}</button>
-        <button className={view === 'daily' ? 'nav active' : 'nav'} onClick={() => navigate('daily')} aria-description={dailyFinished ? copy.dailyFinished : undefined}>
-          <span aria-hidden="true">✦</span>{copy.dailyChallenge}
-          {dailyFinished && <span className="nav-check" aria-hidden="true">✓</span>}
-        </button>
         <button className={view === 'collection' ? 'nav active' : 'nav'} onClick={() => navigate('collection')}>
           <span aria-hidden="true">▤</span>{copy.vocabulary}
           {saved.length > 0 && <small>{saved.length}</small>}
         </button>
+        <button className={view === 'word-bank' ? 'nav active' : 'nav'} onClick={() => navigate('word-bank')}
+          aria-current={view === 'word-bank' ? 'page' : undefined}>
+          <span aria-hidden="true">⌕</span>{copy.wordBank.title}
+        </button>
         <div className="nav-caption training-caption">{copy.training}</div>
+        <button className={view === 'repetition' ? 'nav active' : 'nav'} data-mode="repetition" onClick={() => navigate('repetition')}
+          aria-current={view === 'repetition' ? 'page' : undefined}>
+          <span className="nav-mode-icon" aria-hidden="true">↻</span>{copy.repetition}<small>{repetitionWords.length}</small>
+        </button>
+        <button className={view === 'daily' ? 'nav active' : 'nav'} data-mode="daily" onClick={() => navigate('daily')}
+          aria-current={view === 'daily' ? 'page' : undefined} aria-description={dailyFinished ? copy.dailyFinished : undefined}>
+          <span className="nav-mode-icon" aria-hidden="true">✦</span>{copy.dailyChallenge}
+          {dailyFinished && <span className="nav-check" aria-hidden="true">✓</span>}
+        </button>
         {modes.map(mode => <button key={mode.id} className={view === mode.id ? 'nav active' : 'nav'} data-mode={mode.id}
           aria-current={view === mode.id ? 'page' : undefined} onClick={() => navigate(mode.id)}>
           <span className="nav-mode-icon" aria-hidden="true">{mode.icon}</span>{copy.modes[mode.id].name}{mode.id === 'reverse' && due.length > 0 && <small>{due.length}</small>}
@@ -438,32 +476,24 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
           <OverviewGreeting key={language} language={language} today={today} period={period} name={name} />
         </div>}
         {view === 'home' && <>
-          <div className="overview-daily">
+          <section className="overview-grid" aria-label={`${copy.wordOfTheDay} · ${copy.trainingModes}`}>
             <WordOfTheDay language={language} date={today} />
-            <section className="daily-challenge" data-mode="daily" data-complete={dailyFinished} aria-labelledby="daily-challenge-heading">
-              <div className="daily-challenge-heading">
-                <span className="daily-challenge-icon" aria-hidden="true">{dailyFinished ? '✓' : '↯'}</span>
-                <div>
-                  <h2 id="daily-challenge-heading">{copy.dailyChallenge}</h2>
-                  <p>
-                    {dailyFinished ? copy.dailyFinished : dailyCompleted ? copy.dailyProgress(dailyCompleted, dailyChallengeSize) : copy.dailyDescription(dailyChallengeSize)}
-                  </p>
-                </div>
-              </div>
-              <button className="primary daily-challenge-action" onClick={() => navigate('daily')}>
-                {dailyAction}<span aria-hidden="true">→</span>
-              </button>
-            </section>
-          </div>
-          <section className="training-section" aria-label={copy.trainingModes}>
-            <div className="overview-grid">{modes.map(mode => <button className="mode-card" key={mode.id} data-mode={mode.id} onClick={() => navigate(mode.id)}>
-              <span className="mode-top"><span className="mode-icon" aria-hidden="true">{mode.icon}</span><span className="mode-arrow" aria-hidden="true">→</span></span>
-              <span className="mode-copy">
-                <span className="mode-title">{copy.modes[mode.id].name}</span>
-                <span className="mode-description">{copy.modes[mode.id].description}</span>
-                {mode.id === 'reverse' && due.length > 0 && <small>{copy.wordsDue(due.length)}</small>}
-              </span>
-            </button>)}</div>
+            <OverviewModeCard
+              mode="repetition" icon="↻" title={copy.repetition} count={repetitionWords.length}
+              description={repetitionWords.length ? copy.repetitionCardDescription : copy.repetitionEmpty}
+              onClick={() => navigate('repetition')}
+            />
+            <OverviewModeCard
+              mode="daily" icon={dailyFinished ? '✓' : '↯'} title={copy.dailyChallenge} complete={dailyFinished}
+              description={dailyFinished ? copy.dailyFinished : dailyCompleted ? copy.dailyProgress(dailyCompleted, dailyChallengeSize) : copy.dailyDescription(dailyChallengeSize)}
+              onClick={() => navigate('daily')}
+            />
+            {modes.map(mode => <OverviewModeCard
+              key={mode.id} mode={mode.id} icon={mode.icon} title={copy.modes[mode.id].name}
+              description={copy.modes[mode.id].description}
+              detail={mode.id === 'reverse' && due.length > 0 ? copy.wordsDue(due.length) : undefined}
+              onClick={() => navigate(mode.id)}
+            />)}
           </section>
           <section className="daily-quests" aria-labelledby="daily-quests-heading">
             <h2 id="daily-quests-heading">{questCopy.title}</h2>
@@ -572,9 +602,46 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
             {!visibleWords.length && <p className="muted">{copy.noMatches}</p>}
           </> : <div className="empty"><h2>{copy.noSavedWords}</h2><button className="primary" onClick={() => navigate('quiz')}>{copy.startWordQuiz} →</button></div>}
         </>}
-        {((activeMode && session) || view === 'daily' || view === 'weak') && <div className="page-heading">
+        {view === 'word-bank' && <WordBank bank={bank} language={language} saved={progress.saved} onToggleWord={toggleWord} />}
+        {((activeMode && session) || view === 'daily' || view === 'weak' || (view === 'repetition' && session)) && <div className="page-heading">
           <h1>{pageTitle}</h1>
         </div>}
+        {view === 'repetition' && !session && <section className="mode-entry" aria-labelledby="repetition-entry-title">
+          <header className="mode-entry-cover" data-mode="repetition">
+            <span className="mode-icon" aria-hidden="true">↻</span>
+            <div>
+              <h1 id="repetition-entry-title" ref={modeEntryHeading} tabIndex={-1}>{pageTitle}</h1>
+              <p>{copy.repetitionDescription}</p>
+            </div>
+          </header>
+          <div className="mode-entry-settings">
+            {repetitionWords.length ? <>
+              <div className="quiz-setup">
+                <button type="button" className="primary" onClick={startRepetition}>
+                  {copy.startRepetition}<span aria-hidden="true">→</span>
+                </button>
+                <label>
+                  {copy.quizRoundSize}
+                  <select className="language-select" value={repetitionRoundSize} onChange={event => {
+                    const value = event.target.value;
+                    const size = roundSizes.find(option => String(option) === value) ?? 'all';
+                    remember('lexify-round-size-repetition', String(size));
+                    setRepetitionRoundSize(size);
+                  }}>
+                    <option value="all">{copy.allRoundWords}</option>
+                    {roundSizes.map(size => <option key={size} value={size}>{size}</option>)}
+                  </select>
+                </label>
+              </div>
+              <section className="missed-words repetition-words" aria-labelledby="repetition-words-heading">
+                <h2 id="repetition-words-heading">{copy.wordsDue(repetitionWords.length)}</h2>
+                <dl>{repetitionWords.map(({ word }) => <div key={word.id} lang={language}>
+                  <dt>{word.term}</dt><dd>{word.definition}</dd>
+                </div>)}</dl>
+              </section>
+            </> : <p className="muted">{copy.repetitionEmpty}</p>}
+          </div>
+        </section>}
         {activeMode && !session && <section key={activeMode.id} ref={modeEntry} className="mode-entry" aria-labelledby="mode-entry-title">
           <header className="mode-entry-cover" data-mode={activeMode.id}>
             <span className="mode-icon" aria-hidden="true">{activeMode.icon}</span>
@@ -624,7 +691,7 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
             const bonusId = challengeDate ? `challenge:${challengeDate}` : `practice:${bonus.date}:${bonus.item.mode}`;
             dispatch(newEvent(language, {
               type: 'attempt', mode: 'daily-word-bonus', bonusMode: bonus.item.mode, exercise: bonus.item.id,
-              date: bonus.date, correct, challengeDate,
+              date: bonus.date, correct, challengeDate, tracksRepetition: true,
             }, `daily-word-bonus:${bonusId}`));
           }}
           onContinue={() => {
@@ -643,7 +710,7 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
             bonusEarned={bonuses[dailyBonusKey(session.date, session.items[0].mode, session.date)] === 'correct'} />
         </section> : <section className="exercise-card complete round-result">
           <RoundResult language={language} score={session.score} total={session.items.length}
-            difficulty={session.kind === 'weak' ? undefined : session.kind === 'quiz' && session.retry ? copy.missedWords : copy.levels[session.level.name]}
+            difficulty={session.kind === 'weak' || session.kind === 'repetition' ? undefined : session.kind === 'quiz' && session.retry ? copy.missedWords : copy.levels[session.level.name]}
             newRecord={session.kind === 'quiz' && session.newRecord} answerXp={session.answerXp}
             rewards={session.rewards.map(reward => {
               const [date, index] = reward.key.split(':');
@@ -656,9 +723,12 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
               {missedWords.length > 0 && <button className="primary" onClick={() => startQuiz(session.level, session.roundSize, session.missed)}>{copy.retryMissedWords}</button>}
               <button className={missedWords.length > 0 ? 'secondary' : 'primary'} onClick={() => startQuiz(session.level, session.roundSize)}>{copy.replayLevel}</button>
             </>}
-            <button className={session.kind === 'weak' ? 'primary' : 'text-button'} onClick={endSession}>
+            {session.kind === 'repetition' ? <>
+              {repetitionWords.length > 0 && <button className="primary" onClick={startRepetition}>{copy.continueRepetition}</button>}
+              <button className={repetitionWords.length > 0 ? 'text-button' : 'primary'} onClick={endSession}>{copy.backToRepetition}</button>
+            </> : <button className={session.kind === 'weak' ? 'primary' : 'text-button'} onClick={endSession}>
               {session.kind === 'weak' ? copy.backToProfile : copy.changeDifficulty}
-            </button>
+            </button>}
           </div>
           {missedWords.length > 0 && <section className="missed-words" aria-labelledby="missed-words-heading">
             <h3 id="missed-words-heading">{copy.revisitWords} <span>({missedWords.length})</span></h3>
@@ -668,13 +738,14 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
         </section>)}
         {session && item && <ExerciseCard key={`${item.mode}:${wordId(item.id)}:${session.index}`}
           item={item} language={language} index={session.index} total={session.items.length}
-          label={session.kind === 'daily' ? copy.modes[item.mode].name : session.kind === 'weak' ? copy.weakPractice : session.kind === 'quiz' && session.retry ? copy.missedWords : copy.levels[session.level.name]}
+          label={session.kind === 'daily' || session.kind === 'repetition' ? copy.modes[item.mode].name : session.kind === 'weak' ? copy.weakPractice : session.kind === 'quiz' && session.retry ? copy.missedWords : copy.levels[session.level.name]}
           instruction={copy.modes[item.mode].instruction}
           saved={Boolean(progress.saved[wordId(item.id)])} onSave={toggleWord}
-          correctStreak={session.correctStreak} previouslyMissed={Boolean(progress.misses[wordId(item.id)])}
-          bonusNext={!bonuses[dailyBonusKey(today, item.mode, challengeDate)]}
+          correctStreak={session.correctStreak} previouslyMissed={session.kind === 'repetition' || Boolean(progress.misses[wordId(item.id)])}
+          bonusNext={session.kind !== 'repetition' && !bonuses[dailyBonusKey(today, item.mode, challengeDate)]}
+          exampleVisible={exampleVisible} onExampleVisibilityChange={changeExampleVisibility}
           soundEnabled={soundEnabled} onSoundChange={changeAnswerSound} onAnswer={playAnswerFeedback}
-          onResolve={session.kind === 'daily' ? saveDailyAnswer : undefined}
+          onResolve={resolveAnswer}
           pronunciation={item.mode === 'quiz' && speech.supported ? {
             automatic: autoPronunciation, speaking: speech.speaking, unavailable: speech.unavailable,
             onChange: changeAutoPronunciation, onPlay: () => speech.pronounce(item.prompt, language),
