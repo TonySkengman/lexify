@@ -1,7 +1,7 @@
 import { wordId } from './bilingual-practice';
 import { modes, roundSizes, type Language, type Mode } from './content';
 import { dailyChallengeSize } from './practice';
-import { answerXpAfterHints, xpPerCorrectAnswer } from './profile-xp';
+import { exceedsLetterHintLimit, xpPerCorrectAnswer } from './profile-xp';
 import { dailyModeKey, emptyProgress, legacyDailyChallengeSize, recordAttempt, type DailyBonuses, type LanguageProgress, type Progress, type Review } from './progress';
 
 // Guest and account event logs still contain attempts from retired modes.
@@ -14,6 +14,7 @@ type Attempt = {
   correct?: boolean;
   tracksRepetition?: true;
   letterHints?: number;
+  letterHintLimitExceeded?: true;
   challenge?: Challenge;
   quiz?: { level: string; score: number };
   review?: { word: string; previous: Review; next: Review };
@@ -142,10 +143,11 @@ export function upgradeProjection(projection: Projection & { words?: Record<Lang
   return { ...projection, reviews, misses };
 }
 
-function countCorrectAnswer(byMode: LanguageProgress['byMode'], { date, letterHints }: Attempt) {
+function countCorrectAnswer(byMode: LanguageProgress['byMode'], { date, letterHints = 0, letterHintLimitExceeded }: Attempt) {
   const correctDay = `correct:${date}`;
   byMode[correctDay] = (byMode[correctDay] ?? 0) + 1;
-  const penalty = xpPerCorrectAnswer - answerXpAfterHints(letterHints);
+  // Keep the original XP when replaying attempts recorded before the hint limit changed.
+  const penalty = letterHintLimitExceeded ? xpPerCorrectAnswer : Math.min(xpPerCorrectAnswer, Math.max(0, letterHints - 2));
   if (penalty > 0) {
     const penaltyKey = `answer-xp-penalty:${date}`;
     byMode[penaltyKey] = (byMode[penaltyKey] ?? 0) + penalty;
@@ -211,8 +213,9 @@ export function applyProgressEvent(projection: Projection, event: ProgressEvent)
   const missMode = event.correct === false && isTrainingMode(event.mode) ? event.mode : undefined;
   if (missMode) next.lastMissModes = rememberMissMode(projection, id, missMode, event.at);
   if (event.tracksRepetition) {
-    next.repetition = event.challenge && missMode
-      ? recordRepetition(projection, id, true, event.at, missMode) : repetitionQueue(projection);
+    const repetitionMode = event.letterHintLimitExceeded ? 'reverse' : event.challenge ? missMode : undefined;
+    next.repetition = repetitionMode
+      ? recordRepetition(projection, id, true, event.at, repetitionMode) : repetitionQueue(projection);
   }
   if (key && event.challenge) {
     updated.challenges = maxValues(practice.challenges, { [event.challenge.date]: event.challenge.question });
@@ -333,6 +336,7 @@ export function parseEvent(value: unknown): ProgressEvent | null {
   if (event.tracksRepetition === true) attempt.tracksRepetition = true;
   if (typeof event.correct === 'boolean') attempt.correct = event.correct;
   if (mode === 'reverse' && integer(event.letterHints) && event.letterHints > 0) attempt.letterHints = event.letterHints;
+  if (event.letterHintLimitExceeded === true && exceedsLetterHintLimit(attempt.letterHints)) attempt.letterHintLimitExceeded = true;
   const challenge = object(event.challenge);
   const quiz = object(event.quiz);
   const review = object(event.review);

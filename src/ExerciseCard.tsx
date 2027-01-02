@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { Language } from './content';
 import { matchesWord, wordInBlank, type PracticeItem } from './practice';
-import { answerXpAfterHints } from './profile-xp';
+import { answerXpAfterHints, exceedsLetterHintLimit } from './profile-xp';
 import { PronunciationButton } from './PronunciationButton';
 import { translations } from './translations';
 import { useChoiceShortcuts } from './useChoiceShortcuts';
@@ -37,6 +37,8 @@ type Props = {
   };
   onAnswer: (correct: boolean) => void;
   onResolve?: (correct: boolean, response: string, letterHints: number) => void;
+  onLetterHintLimitExceeded?: () => void;
+  earnsXp?: boolean;
   onSave: (id: string) => void;
   onEnd: () => void;
   onAdvance: (correct: boolean, letterHints: number) => void;
@@ -45,7 +47,7 @@ type Props = {
 export function ExerciseCard({
   item, language, instruction, label, index, total, saved, correctStreak, previouslyMissed, bonusNext,
   quizExamples, exampleVisible, onExampleVisibilityChange,
-  soundEnabled, onSoundChange, pronunciation, choicePronunciation, onAnswer, onResolve, onSave, onEnd, onAdvance,
+  soundEnabled, onSoundChange, pronunciation, choicePronunciation, onAnswer, onResolve, onLetterHintLimitExceeded, earnsXp = true, onSave, onEnd, onAdvance,
 }: Props) {
   const [drafts, setDrafts] = useState({ en: '', sv: '' });
   const [selection, setSelection] = useState<{ index: number; origin?: DOMRect } | null>(null);
@@ -156,13 +158,19 @@ export function ExerciseCard({
         {reverse && <>
           <button type="button" className="text-button" disabled={allLettersShown}
             onClick={() => {
-              setLetterHints(count => Math.min(count + 1, letterPositions.length));
+              const nextCount = letterHints + 1;
+              if (!exceedsLetterHintLimit(letterHints) && exceedsLetterHintLimit(nextCount)) {
+                onLetterHintLimitExceeded?.();
+              }
+              setLetterHints(nextCount);
               answerField.current?.focus({ preventScroll: true });
             }}>
             {allLettersShown ? copy.allLettersShown : letterHints === 0 ? copy.showHint : copy.showNextLetter}
           </button>
           <span className="muted" role="status">{letterHints > 0 && <>
-            {copy.revealedLetters} <strong lang={language}>{revealedPrefix}</strong> · {copy.letterHintXp(answerXpAfterHints(letterHints))}
+            {copy.revealedLetters} <strong lang={language}>{revealedPrefix}</strong>
+            {earnsXp && <> · {copy.letterHintXp(answerXpAfterHints(letterHints))}</>}
+            {onLetterHintLimitExceeded && exceedsLetterHintLimit(letterHints) && <> · {copy.letterHintRepetition}</>}
           </>}</span>
         </>}
       </div>

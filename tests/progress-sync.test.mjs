@@ -25,7 +25,7 @@ const { DailyWordBonus } = await server.ssrLoadModule('/src/DailyWordBonus.tsx')
 const { ExitExerciseDialog } = await server.ssrLoadModule('/src/ExitExerciseDialog.tsx');
 const { selectPronunciationVoice } = await server.ssrLoadModule('/src/usePronunciation.ts');
 const { dailyQuests, earnedQuestXp, newQuestRewards } = await server.ssrLoadModule('/src/daily-quests.ts');
-const { profileXp, profileXpByDate, xpHistory, xpLevel } = await server.ssrLoadModule('/src/profile-xp.ts');
+const { answerXpAfterHints, profileXp, profileXpByDate, xpHistory, xpLevel } = await server.ssrLoadModule('/src/profile-xp.ts');
 const { RoundResult } = await server.ssrLoadModule('/src/RoundResult.tsx');
 const { WordBank } = await server.ssrLoadModule('/src/WordBank.tsx');
 const { DailyWordQuest, WordOfTheDay } = await server.ssrLoadModule('/src/WordOfTheDay.tsx');
@@ -110,7 +110,10 @@ test('uses the paired daily sense in examples, bonuses, challenge prompts and hi
       assert.equal(dailyWordItem('fill', language, day).prompt, daily.context);
       const items = dailyItems(language, day);
       assert.equal(new Set(items.map(item => item.id)).size, 10);
+      assert.equal(dailyWordItem('fill', language, day).id, daily.id);
       for (const item of items) {
+        assert.notEqual(item.id, daily.id);
+        assert.ok(!item.choices?.includes(item.mode === 'quiz' ? daily.definition : daily.term));
         challenged.add(item.id);
         const word = words.find(entry => entry.id === item.id);
         assert.equal(word.context.split('___').length, 2);
@@ -139,7 +142,11 @@ test('formats the word of the day as a bonus question in each training mode', ()
         assert.equal(item.mode, mode);
         assert.equal(item.id, word.id);
         assert.equal(item.answer, word.term);
-        assert.equal(item.example, word.example);
+        assert.equal(item.example, mode === 'fill' ? word.bonusExample : word.example);
+        if (mode === 'fill') {
+          assert.ok(item.example.trim());
+          assert.notEqual(item.example, word.example);
+        }
         assert.equal(mode === 'fill' ? item.prompt.split('___').length : item.prompt, mode === 'fill' ? 2 : word.definition);
         if (mode === 'reverse') assert.equal(item.choices, undefined);
         else {
@@ -377,7 +384,7 @@ test('attributes answer, quest and bonus XP to each day earned in every period',
   assert.deepEqual(xpHistory(new Map(), today, 'all'), [{ date: today, xp: 0 }]);
 });
 
-test('preserves correct answers and deducts XP only after two letter hints', () => {
+test('preserves XP already earned under the old letter hint rule', () => {
   storage.clear();
   const expectedXp = [2, 2, 2, 1, 0, 0];
   for (const [letterHints, xp] of expectedXp.entries()) {
@@ -397,6 +404,30 @@ test('preserves correct answers and deducts XP only after two letter hints', () 
       storage.clear();
     }
   }
+});
+
+test('awards zero answer XP from the third letter hint and keeps the word queued after a correct answer', () => {
+  for (const [letterHints, xp] of [2, 2, 2, 0, 0].entries()) {
+    assert.equal(answerXpAfterHints(letterHints), xp);
+    for (const challenge of [undefined, { date, question: 1 }]) {
+      storage.clear();
+      const event = newEvent('sv', { ...attempt, mode: 'reverse', correct: true, letterHints, challenge,
+        tracksRepetition: true, ...(xp === 0 && { letterHintLimitExceeded: true }) });
+      const queued = [{ id: wordId(event.exercise), mode: 'reverse' }];
+      if (xp === 0) {
+        writeGuest(newEvent('sv', { ...attempt, mode: 'repetition', exerciseMode: 'reverse', correct: false }));
+        assert.deepEqual(wordsToRepeat(guestProjection()), queued);
+        storage.clear();
+      }
+      writeGuest(event);
+      const projection = guestProjection();
+      const progress = visibleProgress(projection);
+      assert.equal(progress.sv.byMode[`correct:${date}`], 1);
+      assert.equal(profileXpByDate(progress).get(date), xp);
+      assert.deepEqual(wordsToRepeat(projection), xp === 0 ? queued : []);
+    }
+  }
+  storage.clear();
 });
 
 test('renders the round score, earned XP, bonuses, and level-up separately', () => {
@@ -498,6 +529,28 @@ test('resumes one daily challenge with answers from both languages and keeps old
   assert.ok(en.includes(`<h3>${enItems[1].prompt}</h3>`));
   assert.ok(en.includes(`<dd lang="sv">${svItems[1].answer}</dd>`));
   storage.clear();
+});
+
+test('keeps the first answered question from before the daily word moved to the bonus', () => {
+  const language = 'sv';
+  const word = wordForDate(language, date);
+  const items = dailyItems(language, date);
+  const event = newEvent(language, {
+    ...attempt, exercise: word.id, correct: true,
+    challenge: { date, question: 1, response: word.definition, total: items.length },
+  }, `daily:${date}:1`);
+  const projection = applyProgressEvent(emptyProjection(), event);
+  const result = renderToStaticMarkup(createElement(DailyChallengeResult, {
+    items, language, date, attempts: projection.daily[language],
+  }));
+  assert.notEqual(items[0].id, word.id);
+  assert.ok(result.includes(`<h3>${word.term}</h3>`));
+  assert.ok(result.includes(`<dt>Rätt svar</dt><dd>${word.definition}</dd>`));
+  const english = renderToStaticMarkup(createElement(DailyChallengeResult, {
+    items: dailyItems('en', date), language: 'en', date, attempts: projection.daily[language],
+  }));
+  assert.ok(english.includes(`<h3>${wordForDate('en', date).term}</h3>`));
+  assert.ok(english.includes(`<dd lang="sv">${word.definition}</dd>`));
 });
 
 test('shows earned bonus XP on a reopened challenge without changing its score', () => {

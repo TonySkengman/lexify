@@ -9,13 +9,15 @@ type Props = {
   items: PracticeItem[]; language: Language; date: string; attempts: DailyAttempts;
   finishedHere: boolean;
   bonusEarned?: boolean;
+  onReplay?: () => void;
+  onShowOriginal?: () => void;
 };
 
 export function dailyAnswers(count: number, date: string, attempts: DailyAttempts) {
   return Array.from({ length: count }, (_, index) => attempts[`${date}:${index + 1}`]);
 }
 
-export function DailyChallengeResult({ items, language, date, attempts, finishedHere, bonusEarned }: Props) {
+export function DailyChallengeResult({ items, language, date, attempts, finishedHere, bonusEarned, onReplay, onShowOriginal }: Props) {
   const copy = translations[language];
   const review = copy.dailyReview;
   const answers = dailyAnswers(items.length, date, attempts);
@@ -30,7 +32,14 @@ export function DailyChallengeResult({ items, language, date, attempts, finished
     {hasScore && <RoundCelebration language={language} score={score} total={items.length} animate={finishedHere} />}
     <p className="daily-score">{hasScore ? copy.quizResult(score, items.length) : review.scoreUnavailable}</p>
     {bonusEarned && <p className="daily-bonus-earned"><span className="round-answer-xp">{review.bonus} +{xpPerCorrectBonus} XP</span></p>}
-    <p>{copy.dailyResult}</p>
+    {!onShowOriginal && <p>{copy.dailyResult}</p>}
+    {onReplay && <>
+      <div className="result-actions">
+        <button type="button" className="primary" onClick={onReplay}>{review.replay}</button>
+        {onShowOriginal && <button type="button" className="secondary" onClick={onShowOriginal}>{review.showOriginal}</button>}
+      </div>
+      <p className="daily-replay-note">{review.replayNote}</p>
+    </>}
     <details className="daily-review">
       <summary><span>{review.show}</span><span>{review.hide}</span></summary>
       <ol>
@@ -39,15 +48,20 @@ export function DailyChallengeResult({ items, language, date, attempts, finished
           const answerLanguage = result?.language ?? language;
           const matchesAttempt = (item: PracticeItem) => item.id === result?.exercise && item.mode === result.mode;
           const currentItem = localizedItems[answerLanguage][index];
-          const previousItem = result && (result.id?.startsWith(`daily:${answerLanguage}:`) || !matchesAttempt(currentItem))
+          const legacyItem = result && (result.id?.startsWith(`daily:${answerLanguage}:`) || !matchesAttempt(currentItem))
             ? (legacyItems[answerLanguage] ??= legacyDailyItems(answerLanguage, date))[index] : undefined;
           const originalItem = result && !matchesAttempt(currentItem)
-            ? (originalItems[answerLanguage] ??= dailyItems(answerLanguage, date, true))[index] : undefined;
-          const answeredItem = [originalItem, previousItem, currentItem].find(item => item && matchesAttempt(item));
+            ? (originalItems[answerLanguage] ??= dailyItems(answerLanguage, date, 'original'))[index] : undefined;
+          const previousItem = index === 0 && result && !matchesAttempt(currentItem)
+            ? dailyItems(answerLanguage, date, 'previous')[index] : undefined;
+          const answeredItem = [previousItem, originalItem, legacyItem, currentItem].find(item => item && matchesAttempt(item));
           // Preserve the submitted response verbatim, but translate the question
-          // and solution when we know this is the current paired rotation.
-          const item = answeredItem === currentItem ? localizedItem : answeredItem ?? localizedItem;
-          const itemLanguage = item !== localizedItem && answerLanguage !== language ? answerLanguage : undefined;
+          // and solution when we know which paired question was answered.
+          const pairedItem = answeredItem === currentItem ? localizedItem
+            : answeredItem && answeredItem === previousItem && answerLanguage !== language
+              ? dailyItems(language, date, 'previous')[index] : undefined;
+          const item = pairedItem ?? answeredItem ?? localizedItem;
+          const itemLanguage = !pairedItem && answeredItem && answerLanguage !== language ? answerLanguage : undefined;
           const response = result?.challenge.response ?? (result?.correct === true ? answeredItem?.answer : undefined);
           return <li key={index} data-correct={result?.correct}>
             <h3 lang={itemLanguage}>{item.prompt}</h3>

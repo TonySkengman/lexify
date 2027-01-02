@@ -88,14 +88,16 @@ function reverseItem(word: Word, hintSentence?: string): PracticeItem {
   return { id: word.id, mode: 'reverse', prompt: word.definition, answer: word.term, example: word.example, hintSentence };
 }
 
-function dailyChoices(language: Language, index: number, field: 'term' | 'definition', random: () => number) {
+function dailyChoices(language: Language, index: number, field: 'term' | 'definition', random: () => number, bonusPosition?: number) {
   const word = pairedDailyWords[language][index];
   const excluded = new Set(overlappingWords.filter(group =>
     group.includes(pairedDailyWords.en[index].id) || group.includes(pairedDailyWords.sv[index].id)).flat());
   const candidates = pairedDailyWords[language].filter((other, position) =>
     other !== word && other.kind === word.kind &&
     !excluded.has(pairedDailyWords.en[position].id) && !excluded.has(pairedDailyWords.sv[position].id));
-  return shuffle([word, ...shuffle(candidates, random).slice(0, 3)], random).map(entry => entry[field]);
+  const bonusWord = bonusPosition === undefined ? undefined : pairedDailyWords[language][bonusPosition];
+  const distractors = shuffle(candidates, random).filter(candidate => candidate !== bonusWord).slice(0, 3);
+  return shuffle([word, ...distractors], random).map(entry => entry[field]);
 }
 
 export function dailyWordItem(mode: Mode, language: Language, date: string): PracticeItem | undefined {
@@ -108,7 +110,7 @@ export function dailyWordItem(mode: Mode, language: Language, date: string): Pra
   const index = pairedDailyWords[language].indexOf(word);
   const choices = dailyChoices(language, index, 'term', random);
   if (mode === 'quiz') return { ...reverseItem(word), mode, choices };
-  return { id: word.id, mode, prompt: word.context, answer: word.term, example: word.example,
+  return { id: word.id, mode, prompt: word.context, answer: word.term, example: word.bonusExample,
     definition: word.definition, choices };
 }
 
@@ -210,19 +212,22 @@ export function legacyDailyItems(language: Language, date: string) {
   });
 }
 
-export function dailyItems(language: Language, date: string, originalRotation = false) {
+export function dailyItems(language: Language, date: string, rotation: 'current' | 'previous' | 'original' = 'current') {
   const day = Math.floor(Date.parse(date) / 86_400_000);
   const words = pairedDailyWords[language];
+  const originalRotation = rotation === 'original';
   const count = originalRotation ? originalDailyPairs.length : words.length;
   // Spread ten questions across the year so consecutive challenges cover fresh words.
   const spacing = originalRotation ? 3 : Math.ceil(count / dailyModes.length);
   const random = dailyRandom(day);
+  const bonusPosition = (day % count + count) % count;
   return dailyModes.map((mode, index) => {
-    const position = ((day + index * spacing) % count + count) % count;
+    const offset = rotation === 'current' && index === 0 ? 1 : index * spacing;
+    const position = (bonusPosition + offset) % count;
     const word = words[position];
     if (mode === 'reverse') return reverseItem(word, word.context);
     const field = mode === 'quiz' ? 'definition' : 'term';
-    const choices = dailyChoices(language, position, field, random);
+    const choices = dailyChoices(language, position, field, random, rotation === 'current' ? bonusPosition : undefined);
     if (mode === 'quiz') return { id: word.id, mode, prompt: word.term, answer: word.definition, example: word.example, choices };
     return { id: word.id, mode, prompt: word.context, answer: word.term, definition: word.definition, example: word.example, choices };
   });

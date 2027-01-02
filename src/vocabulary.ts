@@ -73,18 +73,18 @@ export const bundledPracticeBanks = {
 function dailyWords(language: Language) {
   const bank = bundledPracticeBanks[language];
   const original = originalDailyPairs.map(pair => {
-    const [id, definition, context] = pair[language];
+    const [id, definition, context, bonusExample] = pair[language];
     const word = bank.words.find(entry => entry.id === id);
     if (!word) throw new Error(`Missing daily word: ${id}`);
     const example = context.replace('___', word.term.toLocaleLowerCase(language));
-    return { ...word, definition, context, example };
+    return { ...word, definition, context, example, bonusExample };
   });
   const additional = additionalDailyPairs.map(pair => {
-    const [term, definition, context] = pair[language];
+    const [term, definition, context, bonusExample] = pair[language];
     const lower = term.toLocaleLowerCase(language);
     const existing = bank.words.find(word => word.term.toLocaleLowerCase(language) === lower && word.kind === pair.kind);
     const id = existing?.id ?? dailyWordId(language, term);
-    return { id, term, kind: pair.kind, definition, context, example: context.replace('___', lower) };
+    return { id, term, kind: pair.kind, definition, context, example: context.replace('___', lower), bonusExample };
   });
   return [...original, ...additional];
 }

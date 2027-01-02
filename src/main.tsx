@@ -18,8 +18,8 @@ import { ProfileXpHistory } from './ProfileXpHistory';
 import { dailyChallengeSize, dailyItems, dailyWordItem, practiceItems, quizItems, repetitionItems, weakWordItems, type PracticeItem, type RepetitionRoundSize } from './practice';
 import { quizExamples } from './quiz-examples';
 import { dateKey, reviewAnswer, sharedActivity, sharedDailyBonuses, streak } from './progress';
-import { dailyBonusKey, dailyResponseLimit, newEvent, type ProgressEvent } from './progress-events';
-import { answerXpAfterHints, profileXp, profileXpByDate, xpLevel, xpPerCorrectAnswer, xpPerCorrectBonus, xpPerLevel } from './profile-xp';
+import { dailyBonusKey, dailyResponseLimit, newEvent, type DailyAttempts, type ProgressEvent } from './progress-events';
+import { answerXpAfterHints, exceedsLetterHintLimit, profileXp, profileXpByDate, xpLevel, xpPerCorrectAnswer, xpPerCorrectBonus, xpPerLevel } from './profile-xp';
 import { RoundResult } from './RoundResult';
 import { supabase } from './supabase';
 import { translations } from './translations';
@@ -41,7 +41,7 @@ type Session = {
 } & (
   | { kind: 'practice'; mode: Exclude<Mode, 'quiz'>; level: DifficultyLevel; roundSize: RoundSize }
   | { kind: 'quiz'; level: DifficultyLevel; roundSize: RoundSize; missed: string[]; retry: boolean; newRecord?: boolean }
-  | { kind: 'daily'; date: string; finishedHere?: boolean }
+  | { kind: 'daily'; date: string; finishedHere?: boolean; replayAttempts?: DailyAttempts }
   | { kind: 'weak' }
   | { kind: 'repetition' }
 );
@@ -204,6 +204,7 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
   const done = Boolean(session?.items.length && session.index >= session.items.length);
   const bonus = session?.bonus;
   const challengeDate = session?.kind === 'daily' ? session.date : undefined;
+  const dailyReplay = session?.kind === 'daily' && session.replayAttempts !== undefined;
   const missedWords = session?.kind === 'quiz' ? session.items.filter(question => session.missed.includes(question.id))
     .map(question => {
       const shown = translated && question.translation ? question.translation : question;
@@ -299,6 +300,7 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
 
   function endSession() {
     if (session?.kind === 'weak') navigate('account');
+    else if (session?.kind === 'daily' && dailyReplay) startDaily(language, session.date);
     else if (session?.kind === 'daily') navigate('home');
     else navigate(view);
   }
@@ -333,6 +335,11 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
     setView('daily');
   }
 
+  function replayDaily() {
+    if (session?.kind !== 'daily') return;
+    openExercise({ ...initialRound, kind: 'daily', date: session.date, items: session.items, replayAttempts: {} });
+  }
+
   function toggleWord(id: string) {
     dispatch(newEvent(sourceLanguage, { type: 'word', word: id, review: progress.saved[wordId(id)] ? null : { due: dateKey(), interval: 0 } }));
   }
@@ -341,12 +348,18 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
     dispatch(newEvent(sourceLanguage, { type: 'schedule', words: missedWords.map(word => word.id), today: dateKey() }));
   }
 
+  function recordRepetitionAnswer(correct: boolean) {
+    if (item) {
+      dispatch(newEvent(sourceLanguage, { type: 'attempt', mode: 'repetition', exercise: item.id,
+        exerciseMode: item.mode, date: dateKey(), correct }));
+    }
+  }
+
   function resolveAnswer(correct: boolean, response: string, letterHints: number) {
     if (!session || !item) return;
     if (session.kind === 'daily') saveDailyAnswer(correct, response, letterHints);
-    else if (!correct || session.kind === 'repetition') {
-      dispatch(newEvent(sourceLanguage, { type: 'attempt', mode: 'repetition', exercise: item.id,
-        exerciseMode: item.mode, date: dateKey(), correct }));
+    else if (!exceedsLetterHintLimit(letterHints) && (!correct || session.kind === 'repetition')) {
+      recordRepetitionAnswer(correct);
     }
   }
 
@@ -354,15 +367,28 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
     if (session?.kind !== 'daily' || !item) return;
     const now = new Date();
     const question = session.index + 1;
+    const key = `${session.date}:${question}`;
+    const id = `daily:${key}`;
+    const answer = {
+      type: 'attempt' as const, mode: item.mode, exercise: item.id, date: dateKey(now), correct,
+      challenge: { date: session.date, question, total: session.items.length, response: response.trim().slice(0, dailyResponseLimit) },
+    };
+    if (session.replayAttempts) {
+      setSession({
+        ...session,
+        replayAttempts: { ...session.replayAttempts, [key]: { ...answer, id, language, at: now.getTime() } },
+      });
+      return;
+    }
     if ((activity.challenges[session.date] ?? 0) >= question) return;
     const review = item.mode === 'reverse' ? reviewAnswer(progress.saved[wordId(item.id)], correct, now) : undefined;
     dispatch(newEvent(language, {
-      type: 'attempt', mode: item.mode, exercise: item.id, date: dateKey(now), correct,
+      ...answer,
       tracksRepetition: true,
-      challenge: { date: session.date, question, total: session.items.length, response: response.trim().slice(0, dailyResponseLimit) },
       ...(letterHints > 0 && { letterHints }),
+      ...(exceedsLetterHintLimit(letterHints) && { letterHintLimitExceeded: true }),
       review: review && { word: item.id, ...review },
-    }, `daily:${session.date}:${question}`));
+    }, id));
   }
 
   function advance(correct: boolean, letterHints: number) {
@@ -374,7 +400,7 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
       index: session.index + 1,
       score: session.score + Number(correct),
       correctStreak: correct ? session.correctStreak + 1 : 0,
-      answerXp: session.answerXp + (correct ? answerXpAfterHints(letterHints) : 0),
+      answerXp: session.answerXp + (!dailyReplay && correct ? answerXpAfterHints(letterHints) : 0),
     };
     if (next.kind === 'quiz' && !correct) next.missed = [...next.missed, item.id];
     const finished = next.index === next.items.length;
@@ -388,13 +414,14 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
         type: 'attempt', mode: item.mode, exercise: item.id, date, correct,
         tracksRepetition: true,
         ...(letterHints > 0 && { letterHints }),
+        ...(exceedsLetterHintLimit(letterHints) && { letterHintLimitExceeded: true }),
         review: review && { word: item.id, ...review },
         quiz: quizKey ? { level: quizKey, score: next.score } : undefined,
       })];
     }
     if (finished) {
       const bonusDate = challengeDate ?? date;
-      if (next.kind !== 'repetition' && !bonuses[dailyBonusKey(bonusDate, item.mode, challengeDate)]) {
+      if (next.kind !== 'repetition' && (dailyReplay || !bonuses[dailyBonusKey(bonusDate, item.mode, challengeDate)])) {
         const bonusItem = dailyWordItem(item.mode, language, bonusDate);
         if (bonusItem) next.bonus = { date: bonusDate, item: bonusItem };
       }
@@ -702,9 +729,10 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
             })}</div>
           </div>
         </section>}
-        {session && bonus && <DailyWordBonus item={bonus.item} language={language}
+        {session && bonus && <DailyWordBonus item={bonus.item} language={language} earnsXp={!dailyReplay}
           onAnswer={correct => {
             playAnswerFeedback(correct);
+            if (dailyReplay) return;
             const bonusId = challengeDate ? `challenge:${challengeDate}` : `practice:${bonus.date}:${bonus.item.mode}`;
             dispatch(newEvent(language, {
               type: 'attempt', mode: 'daily-word-bonus', bonusMode: bonus.item.mode, exercise: bonus.item.id,
@@ -713,7 +741,7 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
           }}
           onContinue={() => {
             const key = dailyBonusKey(bonus.date, bonus.item.mode, challengeDate);
-            const earned = bonuses[key] === 'correct';
+            const earned = !dailyReplay && bonuses[key] === 'correct';
             const rewards = earned
               ? [...session.rewards, { key, title: copy.dailyWordBonus, xp: xpPerCorrectBonus }]
               : session.rewards;
@@ -721,10 +749,11 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
           }} />}
         {session && done && !bonus && (session.kind === 'daily' ? <section className="exercise-card complete">
           <span className="mode-icon" aria-hidden="true">✓</span>
-          <h2>{copy.dailyComplete}</h2>
+          <h2>{dailyReplay ? copy.roundComplete : copy.dailyComplete}</h2>
           <DailyChallengeResult key={session.date} items={session.items} language={language} date={session.date}
-            attempts={dailyAttempts} finishedHere={Boolean(session.finishedHere)}
-            bonusEarned={bonuses[dailyBonusKey(session.date, session.items[0].mode, session.date)] === 'correct'} />
+            attempts={session.replayAttempts ?? dailyAttempts} finishedHere={Boolean(session.finishedHere)}
+            bonusEarned={!dailyReplay && bonuses[dailyBonusKey(session.date, session.items[0].mode, session.date)] === 'correct'}
+            onReplay={replayDaily} onShowOriginal={dailyReplay ? () => startDaily(language, session.date) : undefined} />
         </section> : <section className="exercise-card complete round-result">
           <RoundResult language={language} score={session.score} total={session.items.length}
             difficulty={session.kind === 'weak' || session.kind === 'repetition' ? undefined : session.kind === 'quiz' && session.retry ? copy.missedWords : copy.levels[session.level.name]}
@@ -759,12 +788,14 @@ function Workspace({ user, language, onLanguageChange }: { user: User | null; la
           instruction={copy.modes[item.mode].instruction}
           saved={Boolean(progress.saved[wordId(item.id)])} onSave={toggleWord}
           correctStreak={session.correctStreak} previouslyMissed={session.kind === 'repetition' || Boolean(progress.misses[wordId(item.id)])}
-          bonusNext={session.kind !== 'repetition' && !bonuses[dailyBonusKey(today, item.mode, challengeDate)]}
+          bonusNext={session.kind !== 'repetition' && (dailyReplay || !bonuses[dailyBonusKey(challengeDate ?? today, item.mode, challengeDate)])}
           quizExamples={session.kind === 'quiz' && item.mode === 'quiz'
             ? quizExamples(item, language, translated ? undefined : bank.contexts.get(item.id)) : undefined}
           exampleVisible={exampleVisible} onExampleVisibilityChange={changeExampleVisibility}
           soundEnabled={soundEnabled} onSoundChange={changeAnswerSound} onAnswer={playAnswerFeedback}
           onResolve={resolveAnswer}
+          onLetterHintLimitExceeded={dailyReplay ? undefined : () => recordRepetitionAnswer(false)}
+          earnsXp={!dailyReplay}
           pronunciation={item.mode === 'quiz' && speech.supported ? {
             automatic: autoPronunciation, speaking: speech.speaking, unavailable: speech.unavailable,
             onChange: changeAutoPronunciation, onPlay: () => speech.pronounce(item.prompt, language),

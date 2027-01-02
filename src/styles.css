@@ -785,9 +785,6 @@ html[data-theme='dark'] {
 .example p { color: var(--ink); font-size: 13px; }
 .example .eyebrow { color: var(--answer-status); font-size: 11px; }
 .example p:last-child { margin-bottom: 0; }
-.example p > strong,
-.daily-review p > strong,
-
 .workspace-column {
   max-width: 970px;
   padding: clamp(12px, 2vh, 20px) clamp(15px, 3vw, 35px) 20px;
@@ -1347,6 +1344,7 @@ html:not([data-theme='dark']) .daily-word-status [data-mode='fill'] { color: #92
 }
 .complete .daily-score { color: var(--ink); font-size: 18px; font-weight: 700; margin-bottom: 4px; }
 .complete .daily-bonus-earned { margin-bottom: 8px; }
+.complete .daily-replay-note { margin-top: 12px; }
 .daily-review {
   margin: 0 auto;
   padding: 14px 16px;

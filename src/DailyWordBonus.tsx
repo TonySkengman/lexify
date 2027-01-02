@@ -8,11 +8,12 @@ import { useChoiceShortcuts } from './useChoiceShortcuts';
 type Props = {
   language: Language;
   item: PracticeItem;
+  earnsXp?: boolean;
   onAnswer: (correct: boolean) => void;
   onContinue: () => void;
 };
 
-export function DailyWordBonus({ language, item, onAnswer, onContinue }: Props) {
+export function DailyWordBonus({ language, item, earnsXp = true, onAnswer, onContinue }: Props) {
   const copy = translations[language];
   const heading = useId();
   const prompt = useId();
@@ -90,8 +91,10 @@ export function DailyWordBonus({ language, item, onAnswer, onContinue }: Props) 
     </form>
     <div role="status">
       {result !== null && <div className="example" data-correct={result}>
-        <p><strong>{result ? copy.exercise.correct : copy.exercise.incorrect}</strong> {item.answer}</p>
-        {result && <p className="round-answer-xp">+{xpPerCorrectBonus} XP</p>}
+        <p>
+          <strong>{result ? copy.exercise.correct : copy.exercise.incorrect}</strong> {item.answer}
+          {result && earnsXp && <> <span className="round-answer-xp">+{xpPerCorrectBonus} XP</span></>}
+        </p>
         {item.mode === 'fill' && <p><strong>{copy.exercise.wordMeaning(item.answer)}</strong> {item.definition}</p>}
         <p><strong>{copy.exercise.example}</strong> {item.example}</p>
       </div>}

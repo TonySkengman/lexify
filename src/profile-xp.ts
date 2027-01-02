@@ -6,9 +6,12 @@ export const xpPerCorrectAnswer = 2;
 export const xpPerCorrectBonus = 5;
 export const xpPerLevel = 100;
 
+export function exceedsLetterHintLimit(letterHints = 0) {
+  return letterHints > 2;
+}
+
 export function answerXpAfterHints(letterHints = 0) {
-  const penalty = Math.max(0, letterHints - 2);
-  return Math.max(0, xpPerCorrectAnswer - penalty);
+  return exceedsLetterHintLimit(letterHints) ? 0 : xpPerCorrectAnswer;
 }
 
 export function profileXpByDate(progress: Progress, bonuses?: Record<Language, DailyBonuses>) {
